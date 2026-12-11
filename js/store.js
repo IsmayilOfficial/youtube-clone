@@ -1,0 +1,657 @@
+import { VIDEOS, LEARNING_PATHS, MISSIONS, INITIAL_DISCUSSIONS } from './data.js';
+
+const STORAGE_KEY = 'isitube_platform_state_v1';
+
+function daysAgoIso(days) {
+  return new Date(Date.now() - days * 86400 * 1000).toISOString();
+}
+
+function futureDaysIso(days) {
+  return new Date(Date.now() + days * 86400 * 1000).toISOString().slice(0, 10);
+}
+
+function createInitialState() {
+  return {
+    user: {
+      name: 'Alexey Morozov',
+      handle: '@amorozov',
+      bio: 'Building expressive web tools, collecting synthesis techniques, and learning orbital physics.',
+      avatarUrl: '/src/assets/images/avatar_creator_lead_1797011480254.jpg',
+      accentColor: '#8B5CF6',
+      learningStreakDays: 5,
+      lastStudyDate: new Date().toISOString().slice(0, 10)
+    },
+    customVideos: [],
+    videoEdits: {},
+    deletedVideoIds: [],
+    likes: ['vid-web-arch', 'vid-orbital-mechanics'],
+    dislikes: [],
+    subscriptions: ['creator-elena', 'creator-nina'],
+    watchHistory: [
+      { videoId: 'vid-web-arch', watchedAt: daysAgoIso(1), progressSec: 185 },
+      { videoId: 'vid-orbital-mechanics', watchedAt: daysAgoIso(3), progressSec: 410 }
+    ],
+    watchLater: ['vid-modular-synth', 'vid-anodized-geometry'],
+    playlists: [
+      {
+        id: 'pl-weekend',
+        name: 'Weekend Deep Dives',
+        description: 'Long-form systems and physics videos to study uninterrupted.',
+        videoIds: ['vid-orbital-mechanics', 'vid-local-first-sync']
+      },
+      {
+        id: 'pl-design-craft',
+        name: 'Interface & Material Craft',
+        description: 'References for clean layout rhythm and hardware tactility.',
+        videoIds: ['vid-css-systems', 'vid-anodized-geometry', 'vid-kinetic-typography']
+      }
+    ],
+    comments: {
+      'vid-web-arch': [
+        {
+          id: 'c-101',
+          author: 'Marcus Koval',
+          text: 'The breakdown at 03:50 on native form landmarks immediately simplified our audio console UI.',
+          createdAt: daysAgoIso(2),
+          likes: 19,
+          likedByMe: false,
+          replies: [
+            {
+              id: 'r-101',
+              author: 'Elena Vance',
+              text: 'Glad it helped! Native semantics save so much custom ARIA maintenance.',
+              createdAt: daysAgoIso(1)
+            }
+          ]
+        }
+      ],
+      'vid-modular-synth': [
+        {
+          id: 'c-102',
+          author: 'Alina Volkova',
+          text: 'That resonant sweep right after 02:05 pairs wonderfully with SDF shader reactivity.',
+          createdAt: daysAgoIso(1),
+          likes: 11,
+          likedByMe: false,
+          replies: []
+        }
+      ]
+    },
+    learn: {
+      activePathId: 'path-web-dev',
+      completedLessons: ['lesson-html'],
+      quizScores: {
+        'vid-web-arch': { correct: true, selectedIndex: 1 }
+      },
+      bookmarks: ['vid-css-systems', 'vid-modular-synth'],
+      notes: [
+        {
+          id: 'note-1',
+          videoId: 'vid-web-arch',
+          timeSec: 95,
+          text: 'Always place a single <main> landmark before secondary sidebars so keyboard focus skips navigation cleanly.',
+          createdAt: daysAgoIso(1)
+        }
+      ]
+    },
+    capsule: {
+      collections: [
+        { id: 'col-insights', name: 'Deep Insights', description: 'Ideas worth revisiting months from now.' },
+        { id: 'col-builds', name: 'Future Builds', description: 'Technical patterns to prototype later.' }
+      ],
+      memories: [
+        {
+          id: 'mem-6mo-1',
+          videoId: 'vid-memory-palace',
+          collectionId: 'col-insights',
+          timestampSec: 115,
+          note: 'Anchor personal reflections directly to the video moment so future-me remembers why it resonated.',
+          savedAt: daysAgoIso(186),
+          revisitDate: new Date().toISOString().slice(0, 10)
+        },
+        {
+          id: 'mem-6mo-2',
+          videoId: 'vid-generative-shaders',
+          collectionId: 'col-builds',
+          timestampSec: 145,
+          note: 'Try smooth-minimum SDF blending for the ИСИTube spatial visualizer background.',
+          savedAt: daysAgoIso(192),
+          revisitDate: futureDaysIso(14)
+        },
+        {
+          id: 'mem-recent-1',
+          videoId: 'vid-modular-synth',
+          collectionId: 'col-insights',
+          timestampSec: 125,
+          note: 'Subtle filter resonance sweep creates movement without cluttering the mix.',
+          savedAt: daysAgoIso(4),
+          revisitDate: futureDaysIso(30)
+        }
+      ]
+    },
+    missions: {
+      joinedMissionIds: ['mission-60s'],
+      votedSubmissionIds: ['sub-1'],
+      userSubmissions: []
+    },
+    discussions: INITIAL_DISCUSSIONS,
+    notifications: [
+      {
+        id: 'notif-1',
+        title: 'Time Capsule Revisit Due',
+        body: 'A memory you saved 6 months ago on "Spaced Reflection" is ready to revisit.',
+        route: 'capsule',
+        read: false,
+        createdAt: daysAgoIso(0)
+      },
+      {
+        id: 'notif-2',
+        title: 'Weekly Mission: 60-Second Explainer',
+        body: '148 community votes cast so far. Submit your entry before Sunday.',
+        route: 'missions',
+        read: false,
+        createdAt: daysAgoIso(1)
+      },
+      {
+        id: 'notif-3',
+        title: 'Continue "Learn Web Development"',
+        body: 'Next up: Lesson 02 — CSS Fundamentals.',
+        route: 'learn',
+        read: true,
+        createdAt: daysAgoIso(2)
+      }
+    ],
+    ui: {
+      activeCategory: 'All',
+      searchQuery: '',
+      distractionFree: false,
+      learningMode: false
+    }
+  };
+}
+
+class Store {
+  constructor() {
+    this.listeners = new Set();
+    this.sessionBlobUrls = new Map();
+    this.state = this.load();
+  }
+
+  load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return createInitialState();
+      const parsed = JSON.parse(raw);
+      const base = createInitialState();
+      return {
+        ...base,
+        ...parsed,
+        user: { ...base.user, ...(parsed.user || {}) },
+        learn: { ...base.learn, ...(parsed.learn || {}) },
+        capsule: { ...base.capsule, ...(parsed.capsule || {}) },
+        missions: { ...base.missions, ...(parsed.missions || {}) },
+        ui: { ...base.ui, ...(parsed.ui || {}) }
+      };
+    } catch {
+      return createInitialState();
+    }
+  }
+
+  save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    } catch {
+      // Ignore quota errors cleanly
+    }
+    this.notify();
+  }
+
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  notify() {
+    this.listeners.forEach((fn) => fn(this.state));
+  }
+
+  getAllVideos() {
+    const deleted = new Set(this.state.deletedVideoIds || []);
+    const merged = [...(this.state.customVideos || []), ...VIDEOS]
+      .filter((v) => !deleted.has(v.id))
+      .map((v) => {
+        const edits = this.state.videoEdits?.[v.id];
+        const sessionBlob = this.sessionBlobUrls.get(v.id);
+        return {
+          ...v,
+          ...(edits || {}),
+          videoSrc: sessionBlob || v.videoSrc || null
+        };
+      });
+    return merged;
+  }
+
+  getVideoById(id) {
+    return this.getAllVideos().find((v) => v.id === id) || null;
+  }
+
+  getMissions() {
+    return MISSIONS.map((m) => {
+      const extra = (this.state.missions.userSubmissions || []).filter((s) => s.missionId === m.id);
+      return {
+        ...m,
+        submissions: [...extra, ...m.submissions]
+      };
+    });
+  }
+
+  getLearningPaths() {
+    return LEARNING_PATHS;
+  }
+
+  // Reactions & Subscriptions
+  toggleLike(videoId) {
+    const likes = new Set(this.state.likes);
+    const dislikes = new Set(this.state.dislikes);
+    if (likes.has(videoId)) {
+      likes.delete(videoId);
+    } else {
+      likes.add(videoId);
+      dislikes.delete(videoId);
+    }
+    this.state.likes = Array.from(likes);
+    this.state.dislikes = Array.from(dislikes);
+    this.save();
+    return likes.has(videoId);
+  }
+
+  toggleDislike(videoId) {
+    const likes = new Set(this.state.likes);
+    const dislikes = new Set(this.state.dislikes);
+    if (dislikes.has(videoId)) {
+      dislikes.delete(videoId);
+    } else {
+      dislikes.add(videoId);
+      likes.delete(videoId);
+    }
+    this.state.likes = Array.from(likes);
+    this.state.dislikes = Array.from(dislikes);
+    this.save();
+    return dislikes.has(videoId);
+  }
+
+  toggleSubscribe(creatorId) {
+    const subs = new Set(this.state.subscriptions);
+    if (subs.has(creatorId)) {
+      subs.delete(creatorId);
+    } else {
+      subs.add(creatorId);
+    }
+    this.state.subscriptions = Array.from(subs);
+    this.save();
+    return subs.has(creatorId);
+  }
+
+  // Comments
+  addComment(videoId, text) {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return null;
+    const list = this.state.comments[videoId] || [];
+    const entry = {
+      id: `c-${Date.now()}`,
+      author: this.state.user.name,
+      isSelf: true,
+      text: trimmed,
+      createdAt: new Date().toISOString(),
+      likes: 0,
+      likedByMe: false,
+      replies: []
+    };
+    this.state.comments[videoId] = [entry, ...list];
+    this.save();
+    return entry;
+  }
+
+  addReply(videoId, commentId, text) {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return;
+    const list = this.state.comments[videoId] || [];
+    const target = list.find((c) => c.id === commentId);
+    if (!target) return;
+    target.replies = target.replies || [];
+    target.replies.push({
+      id: `r-${Date.now()}`,
+      author: this.state.user.name,
+      text: trimmed,
+      createdAt: new Date().toISOString()
+    });
+    this.save();
+  }
+
+  toggleCommentLike(videoId, commentId) {
+    const list = this.state.comments[videoId] || [];
+    const target = list.find((c) => c.id === commentId);
+    if (!target) return;
+    target.likedByMe = !target.likedByMe;
+    target.likes += target.likedByMe ? 1 : -1;
+    this.save();
+  }
+
+  deleteComment(videoId, commentId) {
+    const list = this.state.comments[videoId] || [];
+    this.state.comments[videoId] = list.filter((c) => c.id !== commentId);
+    this.save();
+  }
+
+  // History, Watch Later & Playlists
+  recordHistory(videoId, progressSec = 0) {
+    const filtered = this.state.watchHistory.filter((h) => h.videoId !== videoId);
+    filtered.unshift({
+      videoId,
+      watchedAt: new Date().toISOString(),
+      progressSec: Math.floor(progressSec)
+    });
+    this.state.watchHistory = filtered.slice(0, 40);
+    this.save();
+  }
+
+  clearHistory() {
+    this.state.watchHistory = [];
+    this.save();
+  }
+
+  toggleWatchLater(videoId) {
+    const set = new Set(this.state.watchLater);
+    if (set.has(videoId)) {
+      set.delete(videoId);
+    } else {
+      set.add(videoId);
+    }
+    this.state.watchLater = Array.from(set);
+    this.save();
+    return set.has(videoId);
+  }
+
+  createPlaylist(name, description = '') {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) return null;
+    const pl = {
+      id: `pl-${Date.now()}`,
+      name: trimmed,
+      description: String(description || '').trim(),
+      videoIds: []
+    };
+    this.state.playlists.unshift(pl);
+    this.save();
+    return pl;
+  }
+
+  toggleVideoInPlaylist(playlistId, videoId) {
+    const pl = this.state.playlists.find((p) => p.id === playlistId);
+    if (!pl) return false;
+    const idx = pl.videoIds.indexOf(videoId);
+    if (idx >= 0) {
+      pl.videoIds.splice(idx, 1);
+      this.save();
+      return false;
+    } else {
+      pl.videoIds.push(videoId);
+      this.save();
+      return true;
+    }
+  }
+
+  // ИСИTube Learn
+  setActivePath(pathId) {
+    this.state.learn.activePathId = pathId;
+    this.save();
+  }
+
+  toggleLessonComplete(lessonId) {
+    const set = new Set(this.state.learn.completedLessons);
+    let completed = false;
+    if (set.has(lessonId)) {
+      set.delete(lessonId);
+    } else {
+      set.add(lessonId);
+      completed = true;
+      this.bumpStreak();
+    }
+    this.state.learn.completedLessons = Array.from(set);
+    this.save();
+    return completed;
+  }
+
+  saveQuizResult(videoId, selectedIndex, correct) {
+    this.state.learn.quizScores[videoId] = { selectedIndex, correct };
+    if (correct) this.bumpStreak();
+    this.save();
+  }
+
+  bumpStreak() {
+    const today = new Date().toISOString().slice(0, 10);
+    if (this.state.user.lastStudyDate !== today) {
+      this.state.user.learningStreakDays += 1;
+      this.state.user.lastStudyDate = today;
+    }
+  }
+
+  toggleBookmark(videoId) {
+    const set = new Set(this.state.learn.bookmarks);
+    if (set.has(videoId)) {
+      set.delete(videoId);
+    } else {
+      set.add(videoId);
+    }
+    this.state.learn.bookmarks = Array.from(set);
+    this.save();
+    return set.has(videoId);
+  }
+
+  addNote(videoId, timeSec, text) {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return null;
+    const note = {
+      id: `note-${Date.now()}`,
+      videoId,
+      timeSec: Math.max(0, Math.floor(timeSec || 0)),
+      text: trimmed,
+      createdAt: new Date().toISOString()
+    };
+    this.state.learn.notes.unshift(note);
+    this.save();
+    return note;
+  }
+
+  deleteNote(noteId) {
+    this.state.learn.notes = this.state.learn.notes.filter((n) => n.id !== noteId);
+    this.save();
+  }
+
+  // Time Capsule
+  createCapsuleCollection(name, description = '') {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) return null;
+    const col = {
+      id: `col-${Date.now()}`,
+      name: trimmed,
+      description: String(description || '').trim()
+    };
+    this.state.capsule.collections.push(col);
+    this.save();
+    return col;
+  }
+
+  addCapsuleMemory({ videoId, collectionId, timestampSec, note, revisitDate, savedAt }) {
+    const mem = {
+      id: `mem-${Date.now()}`,
+      videoId,
+      collectionId: collectionId || this.state.capsule.collections[0]?.id || 'col-insights',
+      timestampSec: Math.max(0, Math.floor(timestampSec || 0)),
+      note: String(note || '').trim(),
+      savedAt: savedAt || new Date().toISOString(),
+      revisitDate: revisitDate || futureDaysIso(30)
+    };
+    this.state.capsule.memories.unshift(mem);
+    this.save();
+    return mem;
+  }
+
+  deleteCapsuleMemory(memoryId) {
+    this.state.capsule.memories = this.state.capsule.memories.filter((m) => m.id !== memoryId);
+    this.save();
+  }
+
+  // Creator Missions
+  toggleMissionJoin(missionId) {
+    const set = new Set(this.state.missions.joinedMissionIds);
+    if (set.has(missionId)) set.delete(missionId);
+    else set.add(missionId);
+    this.state.missions.joinedMissionIds = Array.from(set);
+    this.save();
+    return set.has(missionId);
+  }
+
+  toggleMissionVote(submissionId) {
+    const set = new Set(this.state.missions.votedSubmissionIds);
+    if (set.has(submissionId)) set.delete(submissionId);
+    else set.add(submissionId);
+    this.state.missions.votedSubmissionIds = Array.from(set);
+    this.save();
+    return set.has(submissionId);
+  }
+
+  submitMissionEntry({ missionId, title, summary, videoId }) {
+    const entry = {
+      id: `sub-user-${Date.now()}`,
+      missionId,
+      videoId: videoId || this.getAllVideos()[0]?.id || 'vid-kinetic-typography',
+      creatorId: 'self',
+      creatorName: this.state.user.name,
+      title: String(title || '').trim(),
+      summary: String(summary || '').trim(),
+      votes: 1
+    };
+    this.state.missions.userSubmissions.unshift(entry);
+    if (!this.state.missions.joinedMissionIds.includes(missionId)) {
+      this.state.missions.joinedMissionIds.push(missionId);
+    }
+    this.state.missions.votedSubmissionIds.push(entry.id);
+    this.pushNotification({
+      title: 'Mission Entry Published',
+      body: `Your submission "${entry.title}" is live in Creator Missions.`,
+      route: 'missions'
+    });
+    this.save();
+    return entry;
+  }
+
+  // Discover Beyond Discussions
+  addDiscussionReply(discussionId, text) {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return;
+    const disc = this.state.discussions.find((d) => d.id === discussionId);
+    if (!disc) return;
+    disc.replies.push({
+      id: `dr-${Date.now()}`,
+      author: this.state.user.name,
+      text: trimmed,
+      time: 'Just now'
+    });
+    this.save();
+  }
+
+  // Studio Uploads & Channel Management
+  uploadVideo({ title, description, category, durationSec, visualTheme, videoBlobUrl, chapters }) {
+    const id = `vid-user-${Date.now()}`;
+    if (videoBlobUrl) {
+      this.sessionBlobUrls.set(id, videoBlobUrl);
+    }
+    const video = {
+      id,
+      title: String(title || 'Untitled Creation').trim(),
+      description: String(description || '').trim(),
+      creatorId: 'self',
+      category: category || 'Creative Tech',
+      durationSec: Math.max(30, Number(durationSec) || 180),
+      views: 1,
+      likes: 1,
+      dislikes: 0,
+      uploadedDaysAgo: 0,
+      isEmergingCreator: true,
+      visualTheme: visualTheme || 'architecture',
+      thumbnailUrl: null,
+      tags: [category?.toLowerCase() || 'original', 'creator studio'],
+      chapters: chapters && chapters.length ? chapters : [{ time: 0, title: 'Introduction' }]
+    };
+    this.state.customVideos.unshift(video);
+    this.pushNotification({
+      title: 'Video Published',
+      body: `"${video.title}" is now available on ИСИTube.`,
+      route: `watch/${video.id}`
+    });
+    this.save();
+    return video;
+  }
+
+  updateVideo(videoId, patch) {
+    this.state.videoEdits[videoId] = {
+      ...(this.state.videoEdits[videoId] || {}),
+      ...patch
+    };
+    this.save();
+  }
+
+  deleteVideo(videoId) {
+    this.state.customVideos = this.state.customVideos.filter((v) => v.id !== videoId);
+    if (!this.state.deletedVideoIds.includes(videoId)) {
+      this.state.deletedVideoIds.push(videoId);
+    }
+    this.save();
+  }
+
+  updateChannelProfile(patch) {
+    this.state.user = { ...this.state.user, ...patch };
+    this.save();
+  }
+
+  // Notifications & UI
+  pushNotification({ title, body, route }) {
+    this.state.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      title,
+      body,
+      route: route || 'home',
+      read: false,
+      createdAt: new Date().toISOString()
+    });
+    this.state.notifications = this.state.notifications.slice(0, 20);
+  }
+
+  markAllNotificationsRead() {
+    this.state.notifications.forEach((n) => { n.read = true; });
+    this.save();
+  }
+
+  setActiveCategory(category) {
+    this.state.ui.activeCategory = category;
+    this.save();
+  }
+
+  setSearchQuery(query) {
+    this.state.ui.searchQuery = query;
+    this.save();
+  }
+
+  setDistractionFree(val) {
+    this.state.ui.distractionFree = Boolean(val);
+    this.save();
+  }
+
+  setLearningMode(val) {
+    this.state.ui.learningMode = Boolean(val);
+    this.save();
+  }
+}
+
+export const store = new Store();

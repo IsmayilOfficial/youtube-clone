@@ -1,16 +1,17 @@
 {
-  "name": "youtube-clone",
-  "version": "1.0.0",
-  "description": "Static YouTube clone built with HTML and CSS",
+  "name": "isitube-platform",
+  "version": "2.0.0",
+  "description": "ИСИTube — Discover More. Learn More. Create More.",
   "type": "module",
   "main": "server.js",
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node --check server.js",
-    "lint": "node --check server.js"
+    "build": "node --check server.js js/app.js js/data.js js/store.js js/components.js js/player.js js/views/home.js js/views/watch.js js/views/learn.js js/views/beyond.js js/views/together.js js/views/missions.js js/views/capsule.js js/views/studio.js js/views/library.js",
+    "lint": "node --check server.js js/app.js js/data.js js/store.js js/components.js js/player.js js/views/home.js js/views/watch.js js/views/learn.js js/views/beyond.js js/views/together.js js/views/missions.js js/views/capsule.js js/views/studio.js js/views/library.js"
   },
   "dependencies": {
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "ws": "^8.23.2"
   }
 }
