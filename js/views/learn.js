@@ -171,19 +171,41 @@ export function renderLearnView(container, navigate) {
         </div>
       </section>
 
-      <!-- Bookmarked Lessons -->
+      <!-- Bookmarked Lessons & Timestamp Bookmarks -->
       <section class="section-block">
         <div class="section-header">
           <div>
-            <h2 class="section-title">Bookmarked Study Videos</h2>
-            <p class="section-subtitle tabular-nums">${bookmarkedVideos.length} saved for reference</p>
+            <h2 class="section-title">Bookmarked Moments & Study Videos</h2>
+            <p class="section-subtitle tabular-nums">
+              ${(store.state.videoBookmarks || []).length} timestamp bookmarks &middot; ${bookmarkedVideos.length} pinned videos
+            </p>
           </div>
         </div>
+        ${(store.state.videoBookmarks || []).length ? `
+          <div class="split-2col" style="margin-bottom:24px;">
+            ${(store.state.videoBookmarks || []).map((bm) => {
+              const bvid = store.getVideoById(bm.videoId);
+              if (!bvid) return '';
+              return `
+                <div class="surface-card" style="display:flex;flex-direction:column;gap:8px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <span style="font-size:0.82rem;color:var(--accent-blue);font-weight:600;">${escapeHtml(bvid.title)}</span>
+                    <button type="button" class="text-link-btn mono" data-jump-note="${escapeHtml(bvid.id)}" data-time="${bm.timeSec}">
+                      Play @ ${formatDuration(bm.timeSec)}
+                    </button>
+                  </div>
+                  <div style="font-weight:700;font-size:0.95rem;">${escapeHtml(bm.label)}</div>
+                  ${bm.note ? `<p style="font-size:0.85rem;color:var(--text-secondary);">${escapeHtml(bm.note)}</p>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : ''}
         ${bookmarkedVideos.length
           ? `<div class="video-grid">${bookmarkedVideos.map((v) => renderVideoCard(v)).join('')}</div>`
           : `<div class="empty-state">
-              <h3>No bookmarked study videos</h3>
-              <p>Click "Bookmark" while watching any video to pin it to your Learning reference shelf.</p>
+              <h3>No pinned study videos</h3>
+              <p>Click "Pin Video" while watching any video to pin it to your Learning reference shelf.</p>
             </div>`
         }
       </section>

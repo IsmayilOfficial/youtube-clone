@@ -62,9 +62,24 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
 
   document.getElementById('app-shell')?.classList.toggle('distraction-free', isDistractionFree);
 
+function parseTimestampInput(value, maxSec) {
+  const raw = String(value || '').trim();
+  if (!raw) return 0;
+  if (/^\d+:\d{1,2}$/.test(raw)) {
+    const [m, s] = raw.split(':').map(Number);
+    return Math.max(0, Math.min(maxSec, m * 60 + s));
+  }
+  const num = Number(raw);
+  if (Number.isFinite(num)) {
+    return Math.max(0, Math.min(maxSec, Math.floor(num)));
+  }
+  return 0;
+}
+
   const likeTotal = video.likes + (isLiked ? 1 : 0);
   const dislikeTotal = video.dislikes + (isDisliked ? 1 : 0);
   const notes = store.state.learn.notes.filter((n) => n.videoId === video.id);
+  const bookmarks = store.getVideoBookmarks(video.id);
   const comments = store.state.comments[video.id] || [];
   const quizResult = store.state.learn.quizScores[video.id];
 
@@ -112,6 +127,9 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
                 </button>
                 <button type="button" class="btn ${isWatchLater ? 'btn-active-accent' : 'btn-secondary'} btn-sm" id="watch-later-btn">
                   ${isWatchLater ? 'In Watch Later' : 'Watch Later'}
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" id="watch-ts-bookmark-btn">
+                  Bookmark Timestamp &middot; <span class="tabular-nums" id="watch-ts-count">${bookmarks.length}</span>
                 </button>
                 <button type="button" class="btn btn-secondary btn-sm" id="watch-playlist-btn">Save to Playlist</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="watch-capsule-btn">Save to Time Capsule</button>
@@ -191,17 +209,41 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
 
         ${!isDistractionFree ? `
           <aside class="watch-sidebar" style="display:flex;flex-direction:column;gap:20px;">
+            <!-- Video Timestamp Bookmarks Panel -->
+            <div class="surface-card" id="watch-bookmarks-card" style="${isLearningMode ? 'border-color:rgba(139,92,246,0.55);' : ''}">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <div>
+                  <h2 style="font-size:1.05rem;">Timestamp Bookmarks</h2>
+                  <div style="font-size:0.78rem;color:var(--text-muted);" id="ts-bm-subtitle">
+                    <span class="tabular-nums">${bookmarks.length}</span> saved ${bookmarks.length === 1 ? 'moment' : 'moments'}
+                  </div>
+                </div>
+                <button type="button" class="btn ${isBookmarked ? 'btn-active-accent' : 'btn-ghost'} btn-sm" id="watch-bookmark-btn" title="Pin video to Learn shelf">
+                  ${isBookmarked ? 'Video Pinned' : 'Pin Video'}
+                </button>
+              </div>
+
+              <form id="ts-bookmark-form" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <input id="ts-bm-time" class="input mono" type="text" value="${formatDuration(startSec)}" placeholder="MM:SS" style="width:92px;flex-shrink:0;" aria-label="Bookmark timestamp" required />
+                  <button type="button" class="btn btn-secondary btn-sm" id="ts-capture-now-btn" style="flex:1;">Use Current Time</button>
+                </div>
+                <input id="ts-bm-label" class="input" type="text" placeholder="Short bookmark label (optional)" maxlength="80" />
+                <textarea id="ts-bm-note" class="textarea" rows="2" placeholder="Add a custom note for this timestamp..." required></textarea>
+                <button type="submit" class="btn btn-primary btn-sm">Save Timestamp Bookmark</button>
+              </form>
+
+              <div id="ts-bookmarks-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+            </div>
+
             <!-- Personal Notes & Learning Mode Panel -->
             <div class="surface-card" style="${isLearningMode ? 'border-color:rgba(139,92,246,0.55);' : ''}">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-                <h2 style="font-size:1.05rem;">Timestamped Notes</h2>
-                <button type="button" class="btn ${isBookmarked ? 'btn-active-accent' : 'btn-ghost'} btn-sm" id="watch-bookmark-btn">
-                  ${isBookmarked ? 'Bookmarked' : 'Bookmark'}
-                </button>
+                <h2 style="font-size:1.05rem;">Quick Study Notes</h2>
               </div>
               <form id="note-form" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
-                <textarea id="note-input" class="textarea" rows="2" placeholder="Capture a note anchored to the current timestamp..." required></textarea>
-                <button type="submit" class="btn btn-primary btn-sm">Add Note at Current Time</button>
+                <textarea id="note-input" class="textarea" rows="2" placeholder="Capture a quick note at the current timestamp..." required></textarea>
+                <button type="submit" class="btn btn-secondary btn-sm">Add Note at Current Time</button>
               </form>
               <div style="display:flex;flex-direction:column;gap:8px;">
                 ${notes.length ? notes.map((n) => `
@@ -212,7 +254,7 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
                     </div>
                     <p style="font-size:0.84rem;color:var(--text-secondary);">${escapeHtml(n.text)}</p>
                   </div>
-                `).join('') : `<p style="font-size:0.84rem;color:var(--text-muted);">No notes yet for this video. Capture key moments while watching.</p>`}
+                `).join('') : `<p style="font-size:0.84rem;color:var(--text-muted);">No quick notes yet for this video.</p>`}
               </div>
 
               ${video.quiz ? `
@@ -269,8 +311,10 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
   activePlayer = createVideoPlayer(mount, {
     video,
     initialTime: startSec,
+    bookmarks,
     isDistractionFree,
     isLearningMode,
+    onQuickBookmark: (t) => openBookmarkModal({ timeSec: Math.floor(t) }),
     onToggleDistractionFree: () => {
       store.setDistractionFree(!store.state.ui.distractionFree);
       renderWatchView(container, video.id, navigate, { t: activePlayer?.getCurrentTime() || 0 });
@@ -282,6 +326,123 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
       renderWatchView(container, video.id, navigate, { t: activePlayer?.getCurrentTime() || 0 });
     }
   });
+
+  function refreshBookmarksPanel() {
+    const list = store.getVideoBookmarks(video.id);
+    activePlayer?.setBookmarks(list);
+
+    const countEl = container.querySelector('#watch-ts-count');
+    if (countEl) countEl.textContent = String(list.length);
+
+    const subEl = container.querySelector('#ts-bm-subtitle');
+    if (subEl) subEl.innerHTML = `<span class="tabular-nums">${list.length}</span> saved ${list.length === 1 ? 'moment' : 'moments'}`;
+
+    const listEl = container.querySelector('#ts-bookmarks-list');
+    if (!listEl) return;
+
+    if (!list.length) {
+      listEl.innerHTML = `<p style="font-size:0.84rem;color:var(--text-muted);">No timestamp bookmarks yet. Capture a moment above or press B while watching.</p>`;
+      return;
+    }
+
+    listEl.innerHTML = list.map((bm) => `
+      <div style="padding:11px 12px;border-radius:var(--radius-sm);background:var(--bg-elevated);border:1px solid var(--border-subtle);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+          <button type="button" class="text-link-btn mono" data-bm-jump="${bm.timeSec}" title="Jump to ${formatDuration(bm.timeSec)}">
+            ${formatDuration(bm.timeSec)} &middot; Jump
+          </button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="text-link-btn" style="font-size:0.75rem;color:var(--text-secondary);" data-bm-copy="${bm.timeSec}">Link</button>
+            <button type="button" class="text-link-btn" style="font-size:0.75rem;color:var(--text-secondary);" data-bm-edit="${escapeHtml(bm.id)}">Edit</button>
+            <button type="button" class="text-link-btn" style="font-size:0.75rem;color:var(--text-muted);" data-bm-del="${escapeHtml(bm.id)}">Delete</button>
+          </div>
+        </div>
+        <div style="font-weight:700;font-size:0.86rem;margin-bottom:2px;">${escapeHtml(bm.label)}</div>
+        ${bm.note ? `<p style="font-size:0.83rem;color:var(--text-secondary);">${escapeHtml(bm.note)}</p>` : ''}
+      </div>
+    `).join('');
+
+    listEl.querySelectorAll('[data-bm-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activePlayer?.seek(Number(btn.dataset.bmJump) || 0);
+        activePlayer?.play();
+      });
+    });
+
+    listEl.querySelectorAll('[data-bm-copy]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sec = Number(btn.dataset.bmCopy) || 0;
+        const url = `${window.location.origin}/#/watch/${video.id}?t=${sec}`;
+        navigator.clipboard?.writeText(url).catch(() => {});
+        showToast(`Copied bookmark link at ${formatDuration(sec)}`);
+      });
+    });
+
+    listEl.querySelectorAll('[data-bm-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const existing = store.getVideoBookmarks(video.id).find((b) => b.id === btn.dataset.bmEdit);
+        if (existing) openBookmarkModal(existing);
+      });
+    });
+
+    listEl.querySelectorAll('[data-bm-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.deleteVideoBookmark(btn.dataset.bmDel);
+        showToast('Bookmark deleted');
+        refreshBookmarksPanel();
+      });
+    });
+  }
+
+  function openBookmarkModal(prefill = {}) {
+    const isEdit = Boolean(prefill.id);
+    const defaultSec = prefill.timeSec !== undefined
+      ? Math.floor(prefill.timeSec)
+      : Math.floor(activePlayer?.getCurrentTime() || 0);
+    openModal({
+      title: isEdit ? 'Edit Timestamp Bookmark' : 'Bookmark Video Timestamp',
+      bodyHtml: `
+        <form id="modal-ts-bm-form">
+          <div class="form-field">
+            <label class="form-label" for="mbm-time">Timestamp (MM:SS or seconds)</label>
+            <input id="mbm-time" class="input mono" type="text" value="${formatDuration(defaultSec)}" required />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="mbm-label">Bookmark Label</label>
+            <input id="mbm-label" class="input" type="text" value="${escapeHtml(prefill.label || '')}" placeholder="e.g. Key Architecture Insight" maxlength="80" />
+          </div>
+          <div class="form-field">
+            <label class="form-label" for="mbm-note">Custom Note</label>
+            <textarea id="mbm-note" class="textarea" rows="3" placeholder="Why is this moment worth saving?" required>${escapeHtml(prefill.note || '')}</textarea>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" id="mbm-cancel">Cancel</button>
+            <button type="submit" class="btn btn-primary">${isEdit ? 'Save Changes' : 'Save Bookmark'}</button>
+          </div>
+        </form>
+      `,
+      onMount: (dialog, close) => {
+        dialog.querySelector('#mbm-cancel')?.addEventListener('click', close);
+        dialog.querySelector('#modal-ts-bm-form')?.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const sec = parseTimestampInput(dialog.querySelector('#mbm-time').value, video.durationSec);
+          const label = dialog.querySelector('#mbm-label').value;
+          const note = dialog.querySelector('#mbm-note').value;
+          if (isEdit) {
+            store.updateVideoBookmark(prefill.id, { timeSec: sec, label, note });
+            showToast(`Updated bookmark at ${formatDuration(sec)}`);
+          } else {
+            store.addVideoBookmark({ videoId: video.id, timeSec: sec, label, note });
+            showToast(`Bookmarked ${formatDuration(sec)}`);
+          }
+          close();
+          refreshBookmarksPanel();
+        });
+      }
+    });
+  }
+
+  refreshBookmarksPanel();
 
   // Keyboard shortcuts
   keyHandler = (e) => {
@@ -296,6 +457,9 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
       activePlayer.seek(activePlayer.getCurrentTime() - 10);
     } else if (e.key.toLowerCase() === 'l') {
       activePlayer.seek(activePlayer.getCurrentTime() + 10);
+    } else if (e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      openBookmarkModal({ timeSec: Math.floor(activePlayer.getCurrentTime()) });
     }
   };
   window.addEventListener('keydown', keyHandler);
@@ -340,8 +504,36 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
 
   container.querySelector('#watch-bookmark-btn')?.addEventListener('click', () => {
     const b = store.toggleBookmark(video.id);
-    showToast(b ? 'Bookmarked for Learning' : 'Bookmark removed');
+    showToast(b ? 'Video pinned to Learn shelf' : 'Video unpinned');
     renderWatchView(container, video.id, navigate, { t: activePlayer?.getCurrentTime() || 0 });
+  });
+
+  container.querySelector('#watch-ts-bookmark-btn')?.addEventListener('click', () => {
+    openBookmarkModal({ timeSec: Math.floor(activePlayer?.getCurrentTime() || 0) });
+  });
+
+  container.querySelector('#ts-capture-now-btn')?.addEventListener('click', () => {
+    const input = container.querySelector('#ts-bm-time');
+    if (input) input.value = formatDuration(activePlayer?.getCurrentTime() || 0);
+  });
+
+  container.querySelector('#ts-bookmark-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const timeVal = container.querySelector('#ts-bm-time')?.value;
+    const labelEl = container.querySelector('#ts-bm-label');
+    const noteEl = container.querySelector('#ts-bm-note');
+    const sec = parseTimestampInput(timeVal, video.durationSec);
+    if (store.addVideoBookmark({
+      videoId: video.id,
+      timeSec: sec,
+      label: labelEl?.value || '',
+      note: noteEl?.value || ''
+    })) {
+      if (labelEl) labelEl.value = '';
+      if (noteEl) noteEl.value = '';
+      showToast(`Timestamp bookmarked at ${formatDuration(sec)}`);
+      refreshBookmarksPanel();
+    }
   });
 
   container.querySelector('#watch-share-btn')?.addEventListener('click', () => {

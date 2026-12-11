@@ -985,7 +985,7 @@ button, input, select, textarea {
 
 .player-scrubber-wrap {
   position: relative;
-  height: 18px;
+  height: 22px;
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -1000,6 +1000,8 @@ button, input, select, textarea {
   background: var(--bg-hover);
   outline: none;
   cursor: pointer;
+  position: relative;
+  z-index: 2;
 }
 .player-scrubber::-webkit-slider-thumb {
   appearance: none;
@@ -1009,6 +1011,38 @@ button, input, select, textarea {
   background: var(--accent-blue);
   border: 2px solid #fff;
   cursor: pointer;
+}
+
+.player-bookmark-pins {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.player-bookmark-pin {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 10px;
+  height: 14px;
+  padding: 0;
+  border: 1.5px solid #0B0C10;
+  border-radius: 3px;
+  background: var(--accent-violet);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform var(--transition-fast), background-color var(--transition-fast);
+}
+
+.player-bookmark-pin:hover,
+.player-bookmark-pin:focus-visible {
+  transform: translate(-50%, -50%) scale(1.28);
+  background: var(--accent-blue);
+  z-index: 5;
 }
 
 .player-bar-row {

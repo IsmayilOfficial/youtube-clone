@@ -94,6 +94,24 @@ function createInitialState() {
         }
       ]
     },
+    videoBookmarks: [
+      {
+        id: 'vbm-1',
+        videoId: 'vid-web-arch',
+        timeSec: 230,
+        label: 'Native Form Validation',
+        note: 'Using native HTML constraint attributes eliminates custom error-state boilerplate.',
+        createdAt: daysAgoIso(2)
+      },
+      {
+        id: 'vbm-2',
+        videoId: 'vid-modular-synth',
+        timeSec: 125,
+        label: 'Resonant Filter Sweep',
+        note: 'Key harmonic sweet spot when modulating cutoff frequency with a slow triangle LFO.',
+        createdAt: daysAgoIso(1)
+      }
+    ],
     capsule: {
       collections: [
         { id: 'col-insights', name: 'Deep Insights', description: 'Ideas worth revisiting months from now.' },
@@ -188,6 +206,7 @@ class Store {
         ...parsed,
         user: { ...base.user, ...(parsed.user || {}) },
         learn: { ...base.learn, ...(parsed.learn || {}) },
+        videoBookmarks: Array.isArray(parsed.videoBookmarks) ? parsed.videoBookmarks : base.videoBookmarks,
         capsule: { ...base.capsule, ...(parsed.capsule || {}) },
         missions: { ...base.missions, ...(parsed.missions || {}) },
         ui: { ...base.ui, ...(parsed.ui || {}) }
@@ -465,6 +484,46 @@ class Store {
 
   deleteNote(noteId) {
     this.state.learn.notes = this.state.learn.notes.filter((n) => n.id !== noteId);
+    this.save();
+  }
+
+  // Video Timestamp Bookmarks
+  getVideoBookmarks(videoId) {
+    return (this.state.videoBookmarks || [])
+      .filter((b) => b.videoId === videoId)
+      .sort((a, b) => a.timeSec - b.timeSec);
+  }
+
+  addVideoBookmark({ videoId, timeSec, label = '', note = '' }) {
+    const trimmedNote = String(note || '').trim();
+    const trimmedLabel = String(label || '').trim();
+    if (!trimmedNote && !trimmedLabel) return null;
+    const entry = {
+      id: `vbm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      videoId,
+      timeSec: Math.max(0, Math.floor(Number(timeSec) || 0)),
+      label: trimmedLabel || 'Bookmarked Moment',
+      note: trimmedNote,
+      createdAt: new Date().toISOString()
+    };
+    this.state.videoBookmarks = [entry, ...(this.state.videoBookmarks || [])];
+    this.save();
+    return entry;
+  }
+
+  updateVideoBookmark(bookmarkId, { timeSec, label, note }) {
+    const list = this.state.videoBookmarks || [];
+    const target = list.find((b) => b.id === bookmarkId);
+    if (!target) return null;
+    if (timeSec !== undefined) target.timeSec = Math.max(0, Math.floor(Number(timeSec) || 0));
+    if (label !== undefined) target.label = String(label).trim() || 'Bookmarked Moment';
+    if (note !== undefined) target.note = String(note).trim();
+    this.save();
+    return target;
+  }
+
+  deleteVideoBookmark(bookmarkId) {
+    this.state.videoBookmarks = (this.state.videoBookmarks || []).filter((b) => b.id !== bookmarkId);
     this.save();
   }
 

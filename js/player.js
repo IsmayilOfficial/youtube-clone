@@ -10,8 +10,10 @@ export function createVideoPlayer(container, {
   video,
   initialTime = 0,
   autoPlay = false,
+  bookmarks = [],
   onTimeUpdate,
   onStateChange,
+  onQuickBookmark,
   onToggleDistractionFree,
   onToggleLearningMode,
   isDistractionFree = false,
@@ -46,6 +48,7 @@ export function createVideoPlayer(container, {
       <div class="player-controls">
         <div class="player-scrubber-wrap">
           <input id="player-scrubber" class="player-scrubber" type="range" min="0" max="${currentVideo.durationSec}" step="0.5" value="${currentTime}" aria-label="Seek video timeline" />
+          <div id="player-bookmark-pins" class="player-bookmark-pins" aria-label="Video timestamp bookmarks"></div>
         </div>
         <div class="player-bar-row">
           <div class="player-bar-group">
@@ -63,6 +66,7 @@ export function createVideoPlayer(container, {
               <option value="1.5">1.5x</option>
               <option value="2">2.0x</option>
             </select>
+            ${onQuickBookmark ? `<button type="button" class="player-ctrl-btn" id="p-bookmark-btn" title="Bookmark current timestamp (B)">Bookmark</button>` : ''}
             ${onToggleLearningMode ? `<button type="button" class="player-ctrl-btn ${isLearningMode ? 'active' : ''}" id="p-learn-btn">Learning Mode</button>` : ''}
             ${onToggleDistractionFree ? `<button type="button" class="player-ctrl-btn ${isDistractionFree ? 'active' : ''}" id="p-focus-btn">${isDistractionFree ? 'Exit Focus' : 'Focus View'}</button>` : ''}
             <button type="button" class="player-ctrl-btn" id="p-fs-btn" aria-label="Fullscreen">Fullscreen</button>
@@ -83,9 +87,37 @@ export function createVideoPlayer(container, {
   const scrubber = container.querySelector('#player-scrubber');
   const timeLabel = container.querySelector('#p-time-label');
   const speedSelect = container.querySelector('#p-speed-select');
+  const pinsContainer = container.querySelector('#player-bookmark-pins');
+  const bookmarkBtn = container.querySelector('#p-bookmark-btn');
   const focusBtn = container.querySelector('#p-focus-btn');
   const learnBtn = container.querySelector('#p-learn-btn');
   const fsBtn = container.querySelector('#p-fs-btn');
+
+  let activeBookmarks = Array.isArray(bookmarks) ? bookmarks : [];
+
+  function renderBookmarkPins() {
+    if (!pinsContainer) return;
+    const dur = Math.max(1, currentVideo.durationSec || 1);
+    pinsContainer.innerHTML = '';
+    activeBookmarks.forEach((bm) => {
+      const pct = Math.max(0, Math.min(100, (bm.timeSec / dur) * 100));
+      const pin = document.createElement('button');
+      pin.type = 'button';
+      pin.className = 'player-bookmark-pin';
+      pin.style.left = `${pct}%`;
+      const summary = bm.label || bm.note || 'Bookmark';
+      pin.title = `${formatDuration(bm.timeSec)} · ${summary}`;
+      pin.setAttribute('aria-label', `Jump to bookmark at ${formatDuration(bm.timeSec)}: ${summary}`);
+      pin.addEventListener('click', (e) => {
+        e.stopPropagation();
+        seek(bm.timeSec, 'local');
+        setPlaying(true, 'local');
+      });
+      pinsContainer.appendChild(pin);
+    });
+  }
+
+  renderBookmarkPins();
 
   function startAmbientSynth() {
     if (hasNativeVideo || muted || !playing) return;
@@ -343,6 +375,7 @@ export function createVideoPlayer(container, {
     if (nativeEl) nativeEl.playbackRate = playbackRate;
   });
 
+  bookmarkBtn?.addEventListener('click', () => onQuickBookmark?.(currentTime));
   focusBtn?.addEventListener('click', () => onToggleDistractionFree?.());
   learnBtn?.addEventListener('click', () => onToggleLearningMode?.());
 
@@ -360,6 +393,10 @@ export function createVideoPlayer(container, {
     seek,
     getCurrentTime: () => currentTime,
     isPlaying: () => playing,
+    setBookmarks: (nextBookmarks) => {
+      activeBookmarks = Array.isArray(nextBookmarks) ? nextBookmarks : [];
+      renderBookmarkPins();
+    },
     applyRemoteSync: ({ isPlaying, currentTime: remoteTime }) => {
       if (typeof remoteTime === 'number' && Math.abs(remoteTime - currentTime) > 1.5) {
         seek(remoteTime, 'remote');
