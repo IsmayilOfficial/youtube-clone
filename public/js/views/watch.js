@@ -14,8 +14,27 @@ import {
 
 let activePlayer = null;
 let keyHandler = null;
+let pageLeaveHandler = null;
+let visibilityHandler = null;
+let flushProgressFn = null;
+let autoplayTimer = null;
+let pendingAutoplayVideoId = null;
+
+function clearAutoplayTimer() {
+  if (autoplayTimer) {
+    clearInterval(autoplayTimer);
+    autoplayTimer = null;
+  }
+}
 
 export function cleanupWatchView() {
+  clearAutoplayTimer();
+
+  if (flushProgressFn && activePlayer) {
+    flushProgressFn(activePlayer.getCurrentTime(), true);
+  }
+  flushProgressFn = null;
+
   if (activePlayer) {
     activePlayer.destroy();
     activePlayer = null;
@@ -24,11 +43,38 @@ export function cleanupWatchView() {
     window.removeEventListener('keydown', keyHandler);
     keyHandler = null;
   }
+  if (pageLeaveHandler) {
+    window.removeEventListener('pagehide', pageLeaveHandler);
+    window.removeEventListener('beforeunload', pageLeaveHandler);
+    pageLeaveHandler = null;
+  }
+  if (visibilityHandler) {
+    document.removeEventListener('visibilitychange', visibilityHandler);
+    visibilityHandler = null;
+  }
   document.getElementById('app-shell')?.classList.remove('distraction-free');
+}
+
+function parseTimestampInput(value, maxSec) {
+  const raw = String(value || '').trim();
+  if (!raw) return 0;
+  if (/^\d+:\d{1,2}$/.test(raw)) {
+    const [m, s] = raw.split(':').map(Number);
+    return Math.max(0, Math.min(maxSec, m * 60 + s));
+  }
+  const num = Number(raw);
+  if (Number.isFinite(num)) {
+    return Math.max(0, Math.min(maxSec, Math.floor(num)));
+  }
+  return 0;
 }
 
 export function renderWatchView(container, videoId, navigate, queryParams = {}) {
   cleanupWatchView();
+
+  const shouldAutoPlay =
+    pendingAutoplayVideoId === videoId || queryParams.autoplay === '1';
+  pendingAutoplayVideoId = null;
 
   const video = store.getVideoById(videoId);
   if (!video) {
@@ -45,12 +91,24 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
     return;
   }
 
-  const startSec = Number(queryParams.t) || 0;
-  store.recordHistory(video.id, startSec);
+  const hasExplicitTime =
+    queryParams.t !== undefined &&
+    queryParams.t !== '' &&
+    Number.isFinite(Number(queryParams.t));
+  const savedSec = store.getWatchProgress(video.id);
+  const startSec = hasExplicitTime ? Math.max(0, Number(queryParams.t)) : savedSec;
+
+  // Preserve saved progress when opening without ?t=
+  store.recordHistory(video.id, hasExplicitTime ? startSec : undefined);
 
   const creator = getCreator(video.creatorId);
   const allVideos = store.getAllVideos();
-  const related = allVideos.filter((v) => v.id !== video.id).slice(0, 6);
+  const currentIdx = allVideos.findIndex((v) => v.id === video.id);
+  const orderedQueue = currentIdx >= 0
+    ? [...allVideos.slice(currentIdx + 1), ...allVideos.slice(0, currentIdx)]
+    : allVideos.filter((v) => v.id !== video.id);
+  const related = orderedQueue.slice(0, 6);
+  const nextVideo = related[0] || null;
 
   const isLiked = store.state.likes.includes(video.id);
   const isDisliked = store.state.dislikes.includes(video.id);
@@ -61,20 +119,6 @@ export function renderWatchView(container, videoId, navigate, queryParams = {}) 
   const isLearningMode = store.state.ui.learningMode;
 
   document.getElementById('app-shell')?.classList.toggle('distraction-free', isDistractionFree);
-
-function parseTimestampInput(value, maxSec) {
-  const raw = String(value || '').trim();
-  if (!raw) return 0;
-  if (/^\d+:\d{1,2}$/.test(raw)) {
-    const [m, s] = raw.split(':').map(Number);
-    return Math.max(0, Math.min(maxSec, m * 60 + s));
-  }
-  const num = Number(raw);
-  if (Number.isFinite(num)) {
-    return Math.max(0, Math.min(maxSec, Math.floor(num)));
-  }
-  return 0;
-}
 
   const likeTotal = video.likes + (isLiked ? 1 : 0);
   const dislikeTotal = video.dislikes + (isDisliked ? 1 : 0);
@@ -306,14 +350,110 @@ function parseTimestampInput(value, maxSec) {
     </div>
   `;
 
+  let lastProgressSaveMs = performance.now();
+  let lastSavedSec = Math.floor(startSec);
+
+  function persistProgress(sec, force = false) {
+    const floored = Math.max(0, Math.floor(Number(sec) || 0));
+    if (!force && floored === lastSavedSec) return;
+    if (force && floored === lastSavedSec) return;
+    lastSavedSec = floored;
+    lastProgressSaveMs = performance.now();
+    store.saveWatchProgress(video.id, floored);
+  }
+
+  flushProgressFn = persistProgress;
+
+  function cancelAutoplay() {
+    clearAutoplayTimer();
+    const overlay = activePlayer?.getStageOverlayEl();
+    if (overlay) overlay.innerHTML = '';
+  }
+
+  function startAutoplayCountdown() {
+    if (!nextVideo || !activePlayer) return;
+    const overlay = activePlayer.getStageOverlayEl();
+    if (!overlay) return;
+
+    clearAutoplayTimer();
+    let secondsLeft = 5;
+    const nextCreator = getCreator(nextVideo.creatorId);
+
+    overlay.innerHTML = `
+      <div class="player-autoplay-overlay" role="region" aria-label="Up Next Autoplay">
+        <div class="player-autoplay-card">
+          <div class="player-autoplay-kicker">Up Next &middot; Playing in <span id="autoplay-countdown" class="mono">${secondsLeft}</span>s</div>
+          <div class="player-autoplay-title">${escapeHtml(nextVideo.title)}</div>
+          <div class="player-autoplay-meta">${escapeHtml(nextCreator.name)} &middot; ${formatDuration(nextVideo.durationSec)}</div>
+          <div class="player-autoplay-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="autoplay-now-btn">Play Now</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="autoplay-cancel-btn">Cancel</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const playNextNow = () => {
+      clearAutoplayTimer();
+      pendingAutoplayVideoId = nextVideo.id;
+      navigate(`watch/${nextVideo.id}`);
+    };
+
+    overlay.querySelector('#autoplay-now-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playNextNow();
+    });
+
+    overlay.querySelector('#autoplay-cancel-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cancelAutoplay();
+      showToast('Autoplay cancelled');
+    });
+
+    autoplayTimer = setInterval(() => {
+      secondsLeft -= 1;
+      const cdEl = overlay.querySelector('#autoplay-countdown');
+      if (cdEl) cdEl.textContent = String(Math.max(0, secondsLeft));
+      if (secondsLeft <= 0) {
+        playNextNow();
+      }
+    }, 1000);
+  }
+
   // Mount Player
   const mount = container.querySelector('#watch-player-mount');
   activePlayer = createVideoPlayer(mount, {
     video,
     initialTime: startSec,
+    autoPlay: shouldAutoPlay,
+    initialVolume: store.state.ui.playerVolume,
+    initialMuted: store.state.ui.playerMuted,
     bookmarks,
     isDistractionFree,
     isLearningMode,
+    onTimeUpdate: (t) => {
+      if (autoplayTimer && t < Math.max(0, (video.durationSec || 0) - 1)) {
+        cancelAutoplay();
+      }
+      const now = performance.now();
+      if (now - lastProgressSaveMs >= 5000) {
+        persistProgress(t, true);
+      }
+    },
+    onStateChange: ({ isPlaying, currentTime }) => {
+      if (isPlaying) {
+        cancelAutoplay();
+      } else {
+        persistProgress(currentTime, true);
+      }
+    },
+    onVolumeChange: ({ volume, muted }) => {
+      store.setPlayerVolume(volume);
+      store.setPlayerMuted(muted);
+    },
+    onEnded: () => {
+      startAutoplayCountdown();
+    },
     onQuickBookmark: (t) => openBookmarkModal({ timeSec: Math.floor(t) }),
     onToggleDistractionFree: () => {
       store.setDistractionFree(!store.state.ui.distractionFree);
@@ -326,6 +466,20 @@ function parseTimestampInput(value, maxSec) {
       renderWatchView(container, video.id, navigate, { t: activePlayer?.getCurrentTime() || 0 });
     }
   });
+
+  pageLeaveHandler = () => {
+    if (activePlayer) {
+      persistProgress(activePlayer.getCurrentTime(), true);
+    }
+  };
+  visibilityHandler = () => {
+    if (document.visibilityState === 'hidden' && activePlayer) {
+      persistProgress(activePlayer.getCurrentTime(), true);
+    }
+  };
+  window.addEventListener('pagehide', pageLeaveHandler);
+  window.addEventListener('beforeunload', pageLeaveHandler);
+  document.addEventListener('visibilitychange', visibilityHandler);
 
   function refreshBookmarksPanel() {
     const list = store.getVideoBookmarks(video.id);
@@ -444,20 +598,48 @@ function parseTimestampInput(value, maxSec) {
 
   refreshBookmarksPanel();
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (ignored while typing)
   keyHandler = (e) => {
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    const activeEl = document.activeElement;
+    const tag = activeEl?.tagName;
+    const inputType = tag === 'INPUT' ? (activeEl.type || 'text').toLowerCase() : '';
+    const isTypingInput =
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      activeEl?.isContentEditable ||
+      (tag === 'INPUT' && !['range', 'button', 'checkbox', 'radio'].includes(inputType));
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || isTypingInput) {
+      return;
+    }
     if (!activePlayer) return;
-    if (e.code === 'Space' || e.key.toLowerCase() === 'k') {
+
+    const onSlider = tag === 'INPUT' && inputType === 'range';
+    const lower = e.key.toLowerCase();
+    if (e.code === 'Space' || lower === 'k') {
       e.preventDefault();
       if (activePlayer.isPlaying()) activePlayer.pause('local');
       else activePlayer.play('local');
-    } else if (e.key.toLowerCase() === 'j') {
-      activePlayer.seek(activePlayer.getCurrentTime() - 10);
-    } else if (e.key.toLowerCase() === 'l') {
-      activePlayer.seek(activePlayer.getCurrentTime() + 10);
-    } else if (e.key.toLowerCase() === 'b') {
+    } else if (e.key === 'ArrowLeft' && !onSlider) {
+      e.preventDefault();
+      cancelAutoplay();
+      activePlayer.seek(activePlayer.getCurrentTime() - 5, 'local');
+    } else if (e.key === 'ArrowRight' && !onSlider) {
+      e.preventDefault();
+      cancelAutoplay();
+      activePlayer.seek(activePlayer.getCurrentTime() + 5, 'local');
+    } else if (lower === 'j') {
+      cancelAutoplay();
+      activePlayer.seek(activePlayer.getCurrentTime() - 10, 'local');
+    } else if (lower === 'l') {
+      cancelAutoplay();
+      activePlayer.seek(activePlayer.getCurrentTime() + 10, 'local');
+    } else if (lower === 'm') {
+      e.preventDefault();
+      activePlayer.toggleMute();
+    } else if (lower === 'f') {
+      e.preventDefault();
+      activePlayer.toggleFullscreen();
+    } else if (lower === 'b') {
       e.preventDefault();
       openBookmarkModal({ timeSec: Math.floor(activePlayer.getCurrentTime()) });
     }
@@ -473,6 +655,7 @@ function parseTimestampInput(value, maxSec) {
   container.querySelectorAll('[data-seek-sec]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const sec = Number(btn.dataset.seekSec) || 0;
+      cancelAutoplay();
       activePlayer?.seek(sec);
       activePlayer?.play();
     });

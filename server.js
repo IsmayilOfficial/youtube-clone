@@ -6,6 +6,7 @@ import { WebSocketServer } from 'ws';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const PUBLIC_DIR = path.join(__dirname, 'public');
 
 const app = express();
 const server = http.createServer(app);
@@ -13,8 +14,8 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json());
 
-// Serve static assets from project root cleanly
-app.use(express.static(__dirname, {
+// Serve static frontend files strictly from public/
+app.use(express.static(PUBLIC_DIR, {
   extensions: ['html']
 }));
 
@@ -28,6 +29,7 @@ function seedInitialRooms() {
     code: 'LAB-404',
     title: 'Web Architecture & Design Systems Study',
     videoId: 'vid-web-arch',
+    hostId: null,
     hostName: 'Elena Vance',
     isPlaying: false,
     currentTime: 42,
@@ -47,6 +49,7 @@ function seedInitialRooms() {
     code: 'SYNTH-9',
     title: 'Modular Synthesis Late-Night Listening',
     videoId: 'vid-modular-synth',
+    hostId: null,
     hostName: 'Marcus Koval',
     isPlaying: false,
     currentTime: 18,
@@ -66,18 +69,23 @@ function seedInitialRooms() {
 
 seedInitialRooms();
 
-function serializeRoom(room) {
+function getEffectiveTime(room) {
   let effectiveTime = room.currentTime;
   if (room.isPlaying) {
     effectiveTime += (Date.now() - room.updatedAt) / 1000;
   }
+  return Number(Math.max(0, effectiveTime).toFixed(2));
+}
+
+function serializeRoom(room) {
   return {
     code: room.code,
     title: room.title,
     videoId: room.videoId,
+    hostId: room.hostId,
     hostName: room.hostName,
     isPlaying: room.isPlaying,
-    currentTime: Number(effectiveTime.toFixed(2)),
+    currentTime: getEffectiveTime(room),
     updatedAt: room.updatedAt,
     participants: Array.from(room.participants.values()),
     messages: room.messages.slice(-50)
@@ -93,6 +101,70 @@ function broadcastToRoom(roomCode, payload, excludeWs = null) {
   });
 }
 
+function pushRoomMessage(room, message) {
+  if (!room.messages.some((m) => m.id === message.id)) {
+    room.messages.push(message);
+    if (room.messages.length > 60) {
+      room.messages.shift();
+    }
+  }
+}
+
+function removeParticipantFromRoom(ws, roomCode) {
+  if (!roomCode || !rooms.has(roomCode)) return;
+  const room = rooms.get(roomCode);
+  if (!room.participants.has(ws.participantId)) return;
+
+  const wasHost = room.hostId === ws.participantId;
+  room.participants.delete(ws.participantId);
+
+  const systemMessages = [];
+  const leaveMsg = {
+    id: `leave-${Date.now()}-${ws.participantId}`,
+    author: 'System',
+    text: `${ws.userName} left the room.`,
+    timestamp: Date.now(),
+    isSystem: true
+  };
+  pushRoomMessage(room, leaveMsg);
+  systemMessages.push(leaveMsg);
+
+  if (wasHost) {
+    const nextHost = room.participants.values().next().value || null;
+    if (nextHost) {
+      room.hostId = nextHost.id;
+      room.hostName = nextHost.name;
+      const hostMsg = {
+        id: `host-${Date.now()}-${nextHost.id}`,
+        author: 'System',
+        text: `${nextHost.name} is now the host.`,
+        timestamp: Date.now(),
+        isSystem: true
+      };
+      pushRoomMessage(room, hostMsg);
+      systemMessages.push(hostMsg);
+    } else {
+      room.hostId = null;
+      if (room.isPlaying) {
+        room.currentTime = getEffectiveTime(room);
+        room.isPlaying = false;
+        room.updatedAt = Date.now();
+      }
+    }
+  }
+
+  broadcastToRoom(roomCode, {
+    type: 'room:presence',
+    payload: {
+      hostId: room.hostId,
+      hostName: room.hostName,
+      participants: Array.from(room.participants.values()),
+      systemMessage: systemMessages[0],
+      systemMessages
+    }
+  }, ws);
+}
+
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, activeRooms: rooms.size });
 });
@@ -102,6 +174,7 @@ app.get('/api/rooms', (req, res) => {
     code: r.code,
     title: r.title,
     videoId: r.videoId,
+    hostId: r.hostId,
     hostName: r.hostName,
     participantCount: r.participants.size,
     isPlaying: r.isPlaying
@@ -116,6 +189,7 @@ app.post('/api/rooms', (req, res) => {
     code,
     title: String(title || 'ИСИTube Watch Session').slice(0, 80),
     videoId: String(videoId || 'vid-web-arch'),
+    hostId: null,
     hostName: String(hostName || 'Creator').slice(0, 40),
     isPlaying: false,
     currentTime: 0,
@@ -156,16 +230,18 @@ wss.on('connection', (ws) => {
 
     if (type === 'room:join') {
       const code = String(payload?.code || '').trim().toUpperCase();
-      if (!code) return;
+      const nickname = String(payload?.userName || '').trim().slice(0, 40);
+      if (!code || !nickname) {
+        ws.send(JSON.stringify({
+          type: 'room:error',
+          payload: { code: 'NICKNAME_REQUIRED', message: 'Please enter a nickname before joining.' }
+        }));
+        return;
+      }
 
-      // Leave previous room if attached
-      if (ws.roomCode && rooms.has(ws.roomCode)) {
-        const prev = rooms.get(ws.roomCode);
-        prev.participants.delete(ws.participantId);
-        broadcastToRoom(ws.roomCode, {
-          type: 'room:presence',
-          payload: { participants: Array.from(prev.participants.values()) }
-        });
+      // Leave previous room cleanly if attached
+      if (ws.roomCode && ws.roomCode !== code) {
+        removeParticipantFromRoom(ws, ws.roomCode);
       }
 
       if (!rooms.has(code)) {
@@ -173,7 +249,8 @@ wss.on('connection', (ws) => {
           code,
           title: String(payload?.title || `Watch Room ${code}`).slice(0, 80),
           videoId: String(payload?.videoId || 'vid-web-arch'),
-          hostName: String(payload?.userName || 'Host').slice(0, 40),
+          hostId: null,
+          hostName: nickname,
           isPlaying: false,
           currentTime: 0,
           updatedAt: Date.now(),
@@ -184,13 +261,19 @@ wss.on('connection', (ws) => {
 
       const room = rooms.get(code);
       ws.roomCode = code;
-      ws.userName = String(payload?.userName || 'Explorer').slice(0, 40);
+      ws.userName = nickname;
 
       room.participants.set(ws.participantId, {
         id: ws.participantId,
         name: ws.userName,
         joinedAt: Date.now()
       });
+
+      // Assign host if no active host is currently in the room
+      if (!room.hostId || !room.participants.has(room.hostId)) {
+        room.hostId = ws.participantId;
+        room.hostName = ws.userName;
+      }
 
       const joinMsg = {
         id: `join-${Date.now()}-${ws.participantId}`,
@@ -199,10 +282,7 @@ wss.on('connection', (ws) => {
         timestamp: Date.now(),
         isSystem: true
       };
-      if (!room.messages.some((m) => m.id === joinMsg.id)) {
-        room.messages.push(joinMsg);
-        if (room.messages.length > 60) room.messages.shift();
-      }
+      pushRoomMessage(room, joinMsg);
 
       ws.send(JSON.stringify({
         type: 'room:state',
@@ -215,14 +295,37 @@ wss.on('connection', (ws) => {
       broadcastToRoom(code, {
         type: 'room:presence',
         payload: {
+          hostId: room.hostId,
+          hostName: room.hostName,
           participants: Array.from(room.participants.values()),
-          systemMessage: joinMsg
+          systemMessage: joinMsg,
+          systemMessages: [joinMsg]
         }
       }, ws);
     }
 
     if (type === 'player:sync' && ws.roomCode && rooms.has(ws.roomCode)) {
       const room = rooms.get(ws.roomCode);
+      if (room.hostId !== ws.participantId) {
+        ws.send(JSON.stringify({
+          type: 'room:error',
+          payload: {
+            code: 'HOST_ONLY',
+            message: 'Only the room host can play, pause, or seek.'
+          }
+        }));
+        ws.send(JSON.stringify({
+          type: 'player:sync',
+          payload: {
+            isPlaying: room.isPlaying,
+            currentTime: getEffectiveTime(room),
+            updatedAt: room.updatedAt,
+            actorName: room.hostName
+          }
+        }));
+        return;
+      }
+
       room.isPlaying = Boolean(payload?.isPlaying);
       room.currentTime = Math.max(0, Number(payload?.currentTime) || 0);
       room.updatedAt = Date.now();
@@ -240,6 +343,17 @@ wss.on('connection', (ws) => {
 
     if (type === 'video:change' && ws.roomCode && rooms.has(ws.roomCode)) {
       const room = rooms.get(ws.roomCode);
+      if (room.hostId !== ws.participantId) {
+        ws.send(JSON.stringify({
+          type: 'room:error',
+          payload: {
+            code: 'HOST_ONLY',
+            message: 'Only the room host can change the video.'
+          }
+        }));
+        return;
+      }
+
       const nextVideoId = String(payload?.videoId || '').trim();
       if (!nextVideoId) return;
       room.videoId = nextVideoId;
@@ -254,7 +368,7 @@ wss.on('connection', (ws) => {
         timestamp: Date.now(),
         isSystem: true
       };
-      room.messages.push(sysMsg);
+      pushRoomMessage(room, sysMsg);
 
       broadcastToRoom(ws.roomCode, {
         type: 'video:change',
@@ -284,8 +398,7 @@ wss.on('connection', (ws) => {
         timestamp: Date.now(),
         isSystem: false
       };
-      room.messages.push(chatMsg);
-      if (room.messages.length > 60) room.messages.shift();
+      pushRoomMessage(room, chatMsg);
 
       broadcastToRoom(ws.roomCode, {
         type: 'chat:message',
@@ -295,31 +408,20 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
-    if (ws.roomCode && rooms.has(ws.roomCode)) {
-      const room = rooms.get(ws.roomCode);
-      room.participants.delete(ws.participantId);
-      const leaveMsg = {
-        id: `leave-${Date.now()}-${ws.participantId}`,
-        author: 'System',
-        text: `${ws.userName} left the room.`,
-        timestamp: Date.now(),
-        isSystem: true
-      };
-      room.messages.push(leaveMsg);
-      broadcastToRoom(ws.roomCode, {
-        type: 'room:presence',
-        payload: {
-          participants: Array.from(room.participants.values()),
-          systemMessage: leaveMsg
-        }
-      });
+    if (ws.roomCode) {
+      removeParticipantFromRoom(ws, ws.roomCode);
+      ws.roomCode = null;
     }
   });
 });
 
 // SPA fallback
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'API route not found' });
+});
+
 app.use((req, res) => {
-  res.sendFile(path.join(__dirname, 'index.html'));
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
 
 server.listen(PORT, '0.0.0.0', () => {

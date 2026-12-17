@@ -1,4 +1,4 @@
-export const HERO_STAGE_IMAGE = '/src/assets/images/hero_isitube_stage_1797011479115.jpg';
+export const HERO_STAGE_IMAGE = '/assets/images/hero_isitube_stage_1797011479115.jpg';
 
 export const CATEGORIES = [
   'All',
@@ -19,7 +19,7 @@ export const CREATORS = [
     role: 'Systems & Frontend Architect',
     bio: 'Breaking down browser internals, resilient CSS architecture, and expressive web engineering.',
     subscribers: 84200,
-    avatarUrl: '/src/assets/images/avatar_creator_lead_1797011480254.jpg',
+    avatarUrl: '/assets/images/avatar_creator_lead_1797011480254.jpg',
     accent: '#8B5CF6',
     isEmerging: false
   },
@@ -94,7 +94,7 @@ export const VIDEOS = [
     uploadedDaysAgo: 4,
     isEmergingCreator: false,
     visualTheme: 'architecture',
-    thumbnailUrl: '/src/assets/images/thumb_web_architecture_1797011478288.jpg',
+    thumbnailUrl: '/assets/images/thumb_web_architecture_1797011478288.jpg',
     tags: ['html', 'accessibility', 'semantics', 'web development'],
     chapters: [
       { time: 0, title: 'Why document structure precedes styling' },
@@ -216,7 +216,7 @@ export const VIDEOS = [
     uploadedDaysAgo: 2,
     isEmergingCreator: true,
     visualTheme: 'synth',
-    thumbnailUrl: '/src/assets/images/thumb_creative_synth_1797011479981.jpg',
+    thumbnailUrl: '/assets/images/thumb_creative_synth_1797011479981.jpg',
     tags: ['synthesis', 'audio', 'modular', 'sound design'],
     chapters: [
       { time: 0, title: 'Oscillator waveforms & harmonic density' },
@@ -249,7 +249,7 @@ export const VIDEOS = [
     uploadedDaysAgo: 7,
     isEmergingCreator: false,
     visualTheme: 'cosmos',
-    thumbnailUrl: '/src/assets/images/thumb_cosmos_physics_1797011479273.jpg',
+    thumbnailUrl: '/assets/images/thumb_cosmos_physics_1797011479273.jpg',
     tags: ['astrophysics', 'orbits', 'space', 'lagrange'],
     chapters: [
       { time: 0, title: 'Two-body intuition vs three-body chaos' },
@@ -277,7 +277,7 @@ export const VIDEOS = [
     uploadedDaysAgo: 3,
     isEmergingCreator: true,
     visualTheme: 'craft',
-    thumbnailUrl: '/src/assets/images/thumb_design_craft_1797011479664.jpg',
+    thumbnailUrl: '/assets/images/thumb_design_craft_1797011479664.jpg',
     tags: ['industrial design', 'hardware', 'materials', 'minimalism'],
     chapters: [
       { time: 0, title: 'Light grazing across matte surfaces' },

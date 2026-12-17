@@ -325,4 +325,10 @@ store.subscribe(() => {
 });
 
 window.addEventListener('hashchange', renderRoute);
-renderRoute();
+
+async function initApp() {
+  await store.hydrateUploadedMedia().catch(() => {});
+  renderRoute();
+}
+
+initApp();

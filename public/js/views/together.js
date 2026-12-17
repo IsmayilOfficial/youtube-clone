@@ -1,13 +1,19 @@
 import { store } from '../store.js';
 import { createVideoPlayer } from '../player.js';
-import { escapeHtml, formatDuration, showToast } from '../components.js';
+import { escapeHtml, showToast } from '../components.js';
 
 let activeSocket = null;
 let roomPlayer = null;
 let currentRoomState = null;
 let reconnectTimer = null;
+let joinedNickname = '';
+let togetherKeyHandler = null;
 
 export function cleanupTogetherView() {
+  if (togetherKeyHandler) {
+    window.removeEventListener('keydown', togetherKeyHandler);
+    togetherKeyHandler = null;
+  }
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -21,6 +27,7 @@ export function cleanupTogetherView() {
     roomPlayer = null;
   }
   currentRoomState = null;
+  joinedNickname = '';
 }
 
 export async function renderTogetherView(container, navigate, queryParams = {}) {
@@ -41,7 +48,7 @@ export async function renderTogetherView(container, navigate, queryParams = {}) 
     return;
   }
 
-  renderRoomWorkspace(container, navigate, initialCode, queryParams.videoId);
+  renderNicknameGate(container, navigate, initialCode, queryParams.videoId);
 }
 
 function renderLobby(container, navigate, availableRooms, defaultVideoId) {
@@ -140,18 +147,72 @@ function renderLobby(container, navigate, availableRooms, defaultVideoId) {
   });
 }
 
-function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId) {
+function renderNicknameGate(container, navigate, roomCode, fallbackVideoId) {
+  const defaultNickname = store.state.user.name || '';
+  container.innerHTML = `
+    <div class="container-wide">
+      <div class="surface-card" style="max-width:480px;margin:40px auto;padding:28px;">
+        <div style="font-size:0.82rem;color:var(--accent-blue);font-weight:600;margin-bottom:4px;">ИСИTube Together</div>
+        <h1 style="font-size:1.5rem;margin-bottom:8px;">Join Room <span class="mono">${escapeHtml(roomCode)}</span></h1>
+        <p style="font-size:0.88rem;color:var(--text-secondary);margin-bottom:18px;">
+          Choose a nickname to display in the participant list and room chat. The first participant becomes the room host.
+        </p>
+        <form id="room-nickname-form">
+          <div class="form-field">
+            <label class="form-label" for="room-nickname-input">Your Nickname</label>
+            <input
+              id="room-nickname-input"
+              class="input"
+              type="text"
+              maxlength="40"
+              value="${escapeHtml(defaultNickname)}"
+              placeholder="Enter your nickname..."
+              required
+            />
+          </div>
+          <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+            <button type="button" class="btn btn-ghost" id="room-nick-cancel">Back to Lobby</button>
+            <button type="submit" class="btn btn-primary" id="room-nick-join-btn">Join Room</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+
+  const input = container.querySelector('#room-nickname-input');
+  input?.focus();
+  input?.select();
+
+  container.querySelector('#room-nick-cancel')?.addEventListener('click', () => {
+    navigate('together');
+  });
+
+  container.querySelector('#room-nickname-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const nickname = (input?.value || '').trim().slice(0, 40);
+    if (!nickname) {
+      showToast('Please enter a nickname to join');
+      input?.focus();
+      return;
+    }
+    joinedNickname = nickname;
+    renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nickname);
+  });
+}
+
+function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nickname) {
   const allVideos = store.getAllVideos();
 
   container.innerHTML = `
     <div class="container-wide">
       <div class="section-header" style="margin-bottom:18px;">
         <div>
-          <div style="display:flex;align-items:center;gap:12px;margin-bottom:4px;">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:4px;flex-wrap:wrap;">
             <span class="live-indicator" id="room-conn-status">
               <span class="live-indicator-dot"></span>
               <span id="room-conn-text">Connecting to room ${escapeHtml(roomCode)}...</span>
             </span>
+            <span id="room-role-badge" class="room-role-badge">Connecting...</span>
           </div>
           <h1 style="font-size:1.5rem;" id="room-heading">Watch Room &middot; <span class="mono">${escapeHtml(roomCode)}</span></h1>
         </div>
@@ -170,14 +231,14 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId) {
 
           <div class="surface-card" style="margin-top:16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
             <div>
-              <div style="font-size:0.78rem;color:var(--text-muted);">Now Watching in Sync</div>
+              <div style="font-size:0.78rem;color:var(--text-muted);" id="room-control-hint">Now Watching in Sync</div>
               <div style="font-weight:700;font-size:1.05rem;" id="room-video-title">Loading room video...</div>
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
-              <select id="room-video-select" class="select" style="width:auto;min-width:220px;" aria-label="Switch room video">
+              <select id="room-video-select" class="select" style="width:auto;min-width:220px;" aria-label="Switch room video" disabled>
                 ${allVideos.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.title)}</option>`).join('')}
               </select>
-              <button type="button" class="btn btn-secondary btn-sm" id="room-switch-vid-btn">Switch Video</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="room-switch-vid-btn" disabled>Switch Video</button>
             </div>
           </div>
         </div>
@@ -208,27 +269,64 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId) {
 
   const connStatus = container.querySelector('#room-conn-status');
   const connText = container.querySelector('#room-conn-text');
+  const roleBadgeEl = container.querySelector('#room-role-badge');
+  const controlHintEl = container.querySelector('#room-control-hint');
   const roomHeading = container.querySelector('#room-heading');
   const videoTitleEl = container.querySelector('#room-video-title');
   const videoSelectEl = container.querySelector('#room-video-select');
+  const switchVidBtn = container.querySelector('#room-switch-vid-btn');
   const partCountEl = container.querySelector('#room-part-count');
   const partListEl = container.querySelector('#room-participants-list');
   const chatLogEl = container.querySelector('#room-chat-log');
 
+  function isSelfHost() {
+    return Boolean(
+      currentRoomState &&
+      currentRoomState.selfId &&
+      currentRoomState.hostId &&
+      currentRoomState.selfId === currentRoomState.hostId
+    );
+  }
+
+  function updateHostControlsUi() {
+    const host = isSelfHost();
+    if (videoSelectEl) videoSelectEl.disabled = !host;
+    if (switchVidBtn) switchVidBtn.disabled = !host;
+    if (roomPlayer) roomPlayer.setControlsEnabled(host);
+
+    if (roleBadgeEl) {
+      roleBadgeEl.textContent = host
+        ? 'Role: Host (Playback & Video Control)'
+        : `Role: Viewer (Host: ${currentRoomState?.hostName || 'Host'})`;
+      roleBadgeEl.classList.toggle('is-host', host);
+    }
+    if (controlHintEl) {
+      controlHintEl.textContent = host
+        ? 'You are Host · Play, pause, seek & switch video for everyone'
+        : `Synced to ${currentRoomState?.hostName || 'Host'} · Only host controls playback & video`;
+    }
+  }
+
   function renderParticipants(participants) {
     partCountEl.textContent = `${participants.length} online`;
     partListEl.innerHTML = participants.length
-      ? participants.map((p) => `
-          <div style="padding:6px 10px;border-radius:var(--radius-sm);background:var(--bg-elevated);display:flex;justify-content:space-between;">
-            <span>${escapeHtml(p.name)}</span>
-            <span style="font-size:0.75rem;color:var(--text-muted);">${p.id === currentRoomState?.selfId ? 'You' : 'Synced'}</span>
-          </div>
-        `).join('')
+      ? participants.map((p) => {
+          const isMe = p.id === currentRoomState?.selfId;
+          const isParticipantHost = p.id === currentRoomState?.hostId;
+          const tags = [isParticipantHost ? 'Host' : 'Viewer'];
+          if (isMe) tags.push('You');
+          return `
+            <div style="padding:6px 10px;border-radius:var(--radius-sm);background:var(--bg-elevated);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span>${escapeHtml(p.name)}</span>
+              <span style="font-size:0.75rem;color:${isParticipantHost ? 'var(--accent-blue)' : 'var(--text-muted)'};font-weight:${isParticipantHost ? '700' : '500'};">${escapeHtml(tags.join(' · '))}</span>
+            </div>
+          `;
+        }).join('')
       : `<span style="color:var(--text-muted);">Waiting for participants...</span>`;
   }
 
   function appendChatMessage(msg) {
-    if (!chatLogEl || chatLogEl.querySelector(`[data-msg-id="${msg.id}"]`)) return;
+    if (!msg || !chatLogEl || chatLogEl.querySelector(`[data-msg-id="${CSS.escape(msg.id)}"]`)) return;
     const div = document.createElement('div');
     div.dataset.msgId = msg.id;
     div.style.padding = msg.isSystem ? '6px 8px' : '8px 10px';
@@ -264,7 +362,15 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId) {
       video: vid,
       initialTime,
       autoPlay: isPlaying,
+      initialVolume: store.state.ui.playerVolume,
+      initialMuted: store.state.ui.playerMuted,
+      controlsEnabled: isSelfHost(),
+      onVolumeChange: ({ volume, muted }) => {
+        store.setPlayerVolume(volume);
+        store.setPlayerMuted(muted);
+      },
       onStateChange: ({ isPlaying: nextPlay, currentTime: nextTime }) => {
+        if (!isSelfHost()) return;
         if (activeSocket?.readyState === WebSocket.OPEN) {
           activeSocket.send(JSON.stringify({
             type: 'player:sync',
@@ -273,6 +379,7 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId) {
         }
       }
     });
+    updateHostControlsUi();
   }
 
   function connectSocket() {
@@ -287,7 +394,7 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId) {
         type: 'room:join',
         payload: {
           code: roomCode,
-          userName: store.state.user.name,
+          userName: nickname || joinedNickname,
           videoId: fallbackVideoId || 'vid-web-arch'
         }
       }));
@@ -306,18 +413,36 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId) {
         (payload.messages || []).forEach(appendChatMessage);
         mountRoomPlayer(payload.videoId, payload.currentTime, payload.isPlaying);
       } else if (type === 'room:presence') {
+        const wasHost = isSelfHost();
+        if (currentRoomState) {
+          if (payload.hostId !== undefined) currentRoomState.hostId = payload.hostId;
+          if (payload.hostName !== undefined) currentRoomState.hostName = payload.hostName;
+          currentRoomState.participants = payload.participants || [];
+        }
         renderParticipants(payload.participants || []);
-        if (payload.systemMessage) appendChatMessage(payload.systemMessage);
+        updateHostControlsUi();
+        if (!wasHost && isSelfHost()) {
+          showToast('Previous host left — you are now the room host');
+        }
+        const sysList = Array.isArray(payload.systemMessages)
+          ? payload.systemMessages
+          : (payload.systemMessage ? [payload.systemMessage] : []);
+        sysList.forEach(appendChatMessage);
       } else if (type === 'player:sync') {
         roomPlayer?.applyRemoteSync({
           isPlaying: payload.isPlaying,
           currentTime: payload.currentTime
         });
       } else if (type === 'video:change') {
+        if (currentRoomState) {
+          currentRoomState.videoId = payload.videoId;
+        }
         if (payload.systemMessage) appendChatMessage(payload.systemMessage);
         mountRoomPlayer(payload.videoId, 0, payload.isPlaying);
       } else if (type === 'chat:message') {
         appendChatMessage(payload);
+      } else if (type === 'room:error') {
+        showToast(payload?.message || 'Action restricted to host');
       }
     });
 
@@ -342,7 +467,11 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId) {
     navigate('together');
   });
 
-  container.querySelector('#room-switch-vid-btn')?.addEventListener('click', () => {
+  switchVidBtn?.addEventListener('click', () => {
+    if (!isSelfHost()) {
+      showToast('Only the host can change the video');
+      return;
+    }
     const nextId = videoSelectEl?.value;
     if (nextId && activeSocket?.readyState === WebSocket.OPEN) {
       activeSocket.send(JSON.stringify({ type: 'video:change', payload: { videoId: nextId } }));
@@ -362,4 +491,28 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId) {
       input.value = '';
     }
   });
+
+  togetherKeyHandler = (e) => {
+    const activeEl = document.activeElement;
+    const tag = activeEl?.tagName;
+    const inputType = tag === 'INPUT' ? (activeEl.type || 'text').toLowerCase() : '';
+    const isTypingInput =
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      activeEl?.isContentEditable ||
+      (tag === 'INPUT' && !['range', 'button', 'checkbox', 'radio'].includes(inputType));
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || isTypingInput) {
+      return;
+    }
+    if (!roomPlayer) return;
+    const lower = e.key.toLowerCase();
+    if (lower === 'm') {
+      e.preventDefault();
+      roomPlayer.toggleMute();
+    } else if (lower === 'f') {
+      e.preventDefault();
+      roomPlayer.toggleFullscreen();
+    }
+  };
+  window.addEventListener('keydown', togetherKeyHandler);
 }

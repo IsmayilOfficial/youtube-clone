@@ -1,4 +1,5 @@
 import { VIDEOS, LEARNING_PATHS, MISSIONS, INITIAL_DISCUSSIONS } from './data.js';
+import { saveVideoFile, getAllVideoFiles, deleteVideoFile } from './mediaDb.js';
 
 const STORAGE_KEY = 'isitube_platform_state_v1';
 
@@ -10,13 +11,20 @@ function futureDaysIso(days) {
   return new Date(Date.now() + days * 86400 * 1000).toISOString().slice(0, 10);
 }
 
+function migrateAssetUrl(url) {
+  if (typeof url === 'string' && url.startsWith('/src/assets/images/')) {
+    return url.replace('/src/assets/images/', '/assets/images/');
+  }
+  return url;
+}
+
 function createInitialState() {
   return {
     user: {
       name: 'Alexey Morozov',
       handle: '@amorozov',
       bio: 'Building expressive web tools, collecting synthesis techniques, and learning orbital physics.',
-      avatarUrl: '/src/assets/images/avatar_creator_lead_1797011480254.jpg',
+      avatarUrl: '/assets/images/avatar_creator_lead_1797011480254.jpg',
       accentColor: '#8B5CF6',
       learningStreakDays: 5,
       lastStudyDate: new Date().toISOString().slice(0, 10)
@@ -183,7 +191,9 @@ function createInitialState() {
       activeCategory: 'All',
       searchQuery: '',
       distractionFree: false,
-      learningMode: false
+      learningMode: false,
+      playerVolume: 0.75,
+      playerMuted: false
     }
   };
 }
@@ -201,10 +211,12 @@ class Store {
       if (!raw) return createInitialState();
       const parsed = JSON.parse(raw);
       const base = createInitialState();
+      const mergedUser = { ...base.user, ...(parsed.user || {}) };
+      mergedUser.avatarUrl = migrateAssetUrl(mergedUser.avatarUrl);
       return {
         ...base,
         ...parsed,
-        user: { ...base.user, ...(parsed.user || {}) },
+        user: mergedUser,
         learn: { ...base.learn, ...(parsed.learn || {}) },
         videoBookmarks: Array.isArray(parsed.videoBookmarks) ? parsed.videoBookmarks : base.videoBookmarks,
         capsule: { ...base.capsule, ...(parsed.capsule || {}) },
@@ -232,6 +244,39 @@ class Store {
 
   notify() {
     this.listeners.forEach((fn) => fn(this.state));
+  }
+
+  async hydrateUploadedMedia() {
+    try {
+      const records = await getAllVideoFiles();
+      const deleted = new Set(this.state.deletedVideoIds || []);
+      const activeCustomIds = new Set(
+        (this.state.customVideos || []).map((v) => v.id)
+      );
+
+      let updated = false;
+      for (const rec of records) {
+        if (!rec || !rec.id) continue;
+        if (deleted.has(rec.id) || !activeCustomIds.has(rec.id)) {
+          deleteVideoFile(rec.id).catch(() => {});
+          continue;
+        }
+        if (rec.blob instanceof Blob) {
+          const prevUrl = this.sessionBlobUrls.get(rec.id);
+          if (prevUrl) {
+            try { URL.revokeObjectURL(prevUrl); } catch {}
+          }
+          const objectUrl = URL.createObjectURL(rec.blob);
+          this.sessionBlobUrls.set(rec.id, objectUrl);
+          updated = true;
+        }
+      }
+      if (updated) {
+        this.notify();
+      }
+    } catch {
+      // Ignore IndexedDB unavailability cleanly
+    }
   }
 
   getAllVideos() {
@@ -362,16 +407,30 @@ class Store {
     this.save();
   }
 
-  // History, Watch Later & Playlists
-  recordHistory(videoId, progressSec = 0) {
+  // History, Watch Progress, Watch Later & Playlists
+  getWatchProgress(videoId) {
+    const entry = this.state.watchHistory.find((h) => h.videoId === videoId);
+    return entry ? Math.max(0, Number(entry.progressSec) || 0) : 0;
+  }
+
+  recordHistory(videoId, progressSec = undefined) {
+    const existing = this.state.watchHistory.find((h) => h.videoId === videoId);
+    const nextProgress = progressSec === undefined || progressSec === null
+      ? (existing ? Math.max(0, Math.floor(Number(existing.progressSec) || 0)) : 0)
+      : Math.max(0, Math.floor(Number(progressSec) || 0));
+
     const filtered = this.state.watchHistory.filter((h) => h.videoId !== videoId);
     filtered.unshift({
       videoId,
       watchedAt: new Date().toISOString(),
-      progressSec: Math.floor(progressSec)
+      progressSec: nextProgress
     });
     this.state.watchHistory = filtered.slice(0, 40);
     this.save();
+  }
+
+  saveWatchProgress(videoId, progressSec) {
+    this.recordHistory(videoId, Math.max(0, Math.floor(Number(progressSec) || 0)));
   }
 
   clearHistory() {
@@ -621,18 +680,27 @@ class Store {
   }
 
   // Studio Uploads & Channel Management
-  uploadVideo({ title, description, category, durationSec, visualTheme, videoBlobUrl, chapters }) {
+  async uploadVideo({ title, description, category, durationSec, visualTheme, videoFile, videoBlobUrl, chapters }) {
     const id = `vid-user-${Date.now()}`;
-    if (videoBlobUrl) {
+    let hasLocalFile = false;
+
+    if (videoFile instanceof Blob) {
+      await saveVideoFile(id, videoFile);
+      const url = URL.createObjectURL(videoFile);
+      this.sessionBlobUrls.set(id, url);
+      hasLocalFile = true;
+    } else if (videoBlobUrl) {
       this.sessionBlobUrls.set(id, videoBlobUrl);
+      hasLocalFile = true;
     }
+
     const video = {
       id,
       title: String(title || 'Untitled Creation').trim(),
       description: String(description || '').trim(),
       creatorId: 'self',
       category: category || 'Creative Tech',
-      durationSec: Math.max(30, Number(durationSec) || 180),
+      durationSec: Math.max(1, Number(durationSec) || 180),
       views: 1,
       likes: 1,
       dislikes: 0,
@@ -640,6 +708,7 @@ class Store {
       isEmergingCreator: true,
       visualTheme: visualTheme || 'architecture',
       thumbnailUrl: null,
+      hasLocalFile,
       tags: [category?.toLowerCase() || 'original', 'creator studio'],
       chapters: chapters && chapters.length ? chapters : [{ time: 0, title: 'Introduction' }]
     };
@@ -661,12 +730,25 @@ class Store {
     this.save();
   }
 
-  deleteVideo(videoId) {
+  async deleteVideo(videoId) {
+    const existingUrl = this.sessionBlobUrls.get(videoId);
+    if (existingUrl) {
+      try { URL.revokeObjectURL(existingUrl); } catch {}
+      this.sessionBlobUrls.delete(videoId);
+    }
+
     this.state.customVideos = this.state.customVideos.filter((v) => v.id !== videoId);
+    this.state.watchHistory = this.state.watchHistory.filter((h) => h.videoId !== videoId);
     if (!this.state.deletedVideoIds.includes(videoId)) {
       this.state.deletedVideoIds.push(videoId);
     }
     this.save();
+
+    try {
+      await deleteVideoFile(videoId);
+    } catch {
+      // Ignore IndexedDB errors on cleanup
+    }
   }
 
   updateChannelProfile(patch) {
@@ -709,6 +791,17 @@ class Store {
 
   setLearningMode(val) {
     this.state.ui.learningMode = Boolean(val);
+    this.save();
+  }
+
+  setPlayerVolume(vol) {
+    const clamped = Math.max(0, Math.min(1, Number(vol)));
+    this.state.ui.playerVolume = Number.isFinite(clamped) ? clamped : 0.75;
+    this.save();
+  }
+
+  setPlayerMuted(val) {
+    this.state.ui.playerMuted = Boolean(val);
     this.save();
   }
 }

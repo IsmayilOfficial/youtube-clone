@@ -198,7 +198,7 @@ export function renderStudioView(container, navigate, queryParams = {}) {
 1:15 Core Architecture
 2:40 Live Demonstration</textarea>
               </div>
-              <button type="submit" class="btn btn-primary">Publish Video</button>
+              <button type="submit" class="btn btn-primary" id="up-submit-btn">Publish Video</button>
             </form>
           </section>
         ` : ''}
@@ -293,30 +293,37 @@ export function renderStudioView(container, navigate, queryParams = {}) {
 
   container.querySelector('#studio-goto-missions')?.addEventListener('click', () => navigate('missions'));
 
-  container.querySelector('#studio-upload-form')?.addEventListener('submit', (e) => {
+  container.querySelector('#studio-upload-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const fileInput = container.querySelector('#up-file');
-    const file = fileInput?.files?.[0];
-    const blobUrl = file ? URL.createObjectURL(file) : null;
+    const submitBtn = container.querySelector('#up-submit-btn');
+    if (submitBtn) submitBtn.disabled = true;
 
-    const rawChapters = container.querySelector('#up-chap').value.split('\n').filter(Boolean);
-    const chapters = rawChapters.map((line) => {
-      const m = line.trim().match(/^(\d+):(\d{2})\s+(.+)$/);
-      if (!m) return { time: 0, title: line.trim() };
-      return { time: Number(m[1]) * 60 + Number(m[2]), title: m[3].trim() };
-    });
+    try {
+      const fileInput = container.querySelector('#up-file');
+      const file = fileInput?.files?.[0] || null;
 
-    const created = store.uploadVideo({
-      title: container.querySelector('#up-title').value,
-      category: container.querySelector('#up-cat').value,
-      visualTheme: container.querySelector('#up-theme').value,
-      durationSec: Number(container.querySelector('#up-dur').value),
-      description: container.querySelector('#up-desc').value,
-      videoBlobUrl: blobUrl,
-      chapters
-    });
-    showToast('Video published to ИСИTube!');
-    navigate(`watch/${created.id}`);
+      const rawChapters = container.querySelector('#up-chap').value.split('\n').filter(Boolean);
+      const chapters = rawChapters.map((line) => {
+        const m = line.trim().match(/^(\d+):(\d{2})\s+(.+)$/);
+        if (!m) return { time: 0, title: line.trim() };
+        return { time: Number(m[1]) * 60 + Number(m[2]), title: m[3].trim() };
+      });
+
+      const created = await store.uploadVideo({
+        title: container.querySelector('#up-title').value,
+        category: container.querySelector('#up-cat').value,
+        visualTheme: container.querySelector('#up-theme').value,
+        durationSec: Number(container.querySelector('#up-dur').value),
+        description: container.querySelector('#up-desc').value,
+        videoFile: file,
+        chapters
+      });
+      showToast('Video published to ИСИTube!');
+      navigate(`watch/${created.id}`);
+    } catch {
+      showToast('Could not save video file');
+      if (submitBtn) submitBtn.disabled = false;
+    }
   });
 
   container.querySelectorAll('[data-edit-vid]').forEach((btn) => {
@@ -361,8 +368,8 @@ export function renderStudioView(container, navigate, queryParams = {}) {
   });
 
   container.querySelectorAll('[data-del-vid]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      store.deleteVideo(btn.dataset.delVid);
+    btn.addEventListener('click', async () => {
+      await store.deleteVideo(btn.dataset.delVid);
       showToast('Video removed from library');
       renderStudioView(container, navigate);
     });
