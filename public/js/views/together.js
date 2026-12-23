@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { createVideoPlayer } from '../player.js';
-import { escapeHtml, showToast } from '../components.js';
+import { escapeHtml, formatDuration, showToast } from '../components.js';
 
 let activeSocket = null;
 let roomPlayer = null;
@@ -234,13 +234,30 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
               <div style="font-size:0.78rem;color:var(--text-muted);" id="room-control-hint">Now Watching in Sync</div>
               <div style="font-weight:700;font-size:1.05rem;" id="room-video-title">Loading room video...</div>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <select id="room-video-select" class="select" style="width:auto;min-width:220px;" aria-label="Switch room video" disabled>
                 ${allVideos.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.title)}</option>`).join('')}
               </select>
               <button type="button" class="btn btn-secondary btn-sm" id="room-switch-vid-btn" disabled>Switch Video</button>
             </div>
           </div>
+
+          <section class="surface-card" style="margin-top:16px;" aria-label="Shared Room Queue">
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+              <div>
+                <h2 style="font-size:1rem;">Shared Room Queue</h2>
+                <div style="font-size:0.78rem;color:var(--text-muted);" id="room-queue-subtitle">Up Next &middot; <span class="mono" id="room-queue-count">0 queued</span></div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <select id="room-queue-select" class="select" style="width:auto;min-width:200px;" aria-label="Pick video to queue" disabled>
+                  ${allVideos.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.title)}</option>`).join('')}
+                </select>
+                <button type="button" class="btn btn-secondary btn-sm" id="room-queue-add-btn" disabled>Add to Queue</button>
+                <button type="button" class="btn btn-primary btn-sm" id="room-queue-next-btn" disabled>Play Next</button>
+              </div>
+            </div>
+            <div id="room-queue-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </section>
         </div>
 
         <aside style="display:flex;flex-direction:column;gap:16px;">
@@ -275,6 +292,11 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
   const videoTitleEl = container.querySelector('#room-video-title');
   const videoSelectEl = container.querySelector('#room-video-select');
   const switchVidBtn = container.querySelector('#room-switch-vid-btn');
+  const queueSelectEl = container.querySelector('#room-queue-select');
+  const queueAddBtn = container.querySelector('#room-queue-add-btn');
+  const queueNextBtn = container.querySelector('#room-queue-next-btn');
+  const queueCountEl = container.querySelector('#room-queue-count');
+  const queueListEl = container.querySelector('#room-queue-list');
   const partCountEl = container.querySelector('#room-part-count');
   const partListEl = container.querySelector('#room-participants-list');
   const chatLogEl = container.querySelector('#room-chat-log');
@@ -288,23 +310,85 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
     );
   }
 
+  function renderQueue(queue = []) {
+    const items = Array.isArray(queue) ? queue : [];
+    const host = isSelfHost();
+    if (queueCountEl) queueCountEl.textContent = `${items.length} queued`;
+    if (queueNextBtn) queueNextBtn.disabled = !host || items.length === 0;
+    if (!queueListEl) return;
+
+    if (!items.length) {
+      queueListEl.innerHTML = `<p style="font-size:0.84rem;color:var(--text-muted);">${host ? 'Queue is empty. Add videos above to line up what plays next for everyone.' : 'No upcoming videos queued yet. The host manages the shared queue.'}</p>`;
+      return;
+    }
+
+    queueListEl.innerHTML = items.map((entry, idx) => {
+      const vid = store.getVideoById(entry.videoId);
+      const title = vid?.title || entry.videoId;
+      const dur = vid ? formatDuration(vid.durationSec) : '--:--';
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-radius:var(--radius-sm);background:var(--bg-elevated);border:1px solid var(--border-subtle);">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <span class="mono" style="font-size:0.78rem;color:var(--accent-blue);min-width:20px;">#${idx + 1}</span>
+            <div style="min-width:0;">
+              <div style="font-weight:600;font-size:0.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(title)}</div>
+              <div class="mono" style="font-size:0.74rem;color:var(--text-muted);">${escapeHtml(dur)}</div>
+            </div>
+          </div>
+          ${host ? `
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              <button type="button" class="btn btn-secondary btn-sm" data-queue-play="${escapeHtml(entry.id)}" data-queue-vid="${escapeHtml(entry.videoId)}">Play Now</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-queue-remove="${escapeHtml(entry.id)}">Remove</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }).join('');
+
+    queueListEl.querySelectorAll('[data-queue-play]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!isSelfHost() || activeSocket?.readyState !== WebSocket.OPEN) return;
+        activeSocket.send(JSON.stringify({
+          type: 'video:change',
+          payload: {
+            videoId: btn.dataset.queueVid,
+            fromQueueEntryId: btn.dataset.queuePlay
+          }
+        }));
+      });
+    });
+
+    queueListEl.querySelectorAll('[data-queue-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!isSelfHost() || activeSocket?.readyState !== WebSocket.OPEN) return;
+        activeSocket.send(JSON.stringify({
+          type: 'queue:remove',
+          payload: { entryId: btn.dataset.queueRemove }
+        }));
+      });
+    });
+  }
+
   function updateHostControlsUi() {
     const host = isSelfHost();
     if (videoSelectEl) videoSelectEl.disabled = !host;
     if (switchVidBtn) switchVidBtn.disabled = !host;
+    if (queueSelectEl) queueSelectEl.disabled = !host;
+    if (queueAddBtn) queueAddBtn.disabled = !host;
     if (roomPlayer) roomPlayer.setControlsEnabled(host);
 
     if (roleBadgeEl) {
       roleBadgeEl.textContent = host
-        ? 'Role: Host (Playback & Video Control)'
+        ? 'Role: Host (Playback, Speed & Queue Control)'
         : `Role: Viewer (Host: ${currentRoomState?.hostName || 'Host'})`;
       roleBadgeEl.classList.toggle('is-host', host);
     }
     if (controlHintEl) {
       controlHintEl.textContent = host
-        ? 'You are Host · Play, pause, seek & switch video for everyone'
-        : `Synced to ${currentRoomState?.hostName || 'Host'} · Only host controls playback & video`;
+        ? 'You are Host · Play, pause, seek, speed & queue sync for everyone'
+        : `Synced to ${currentRoomState?.hostName || 'Host'} · Only host controls playback, speed & queue`;
     }
+    renderQueue(currentRoomState?.queue || []);
   }
 
   function renderParticipants(participants) {
@@ -350,7 +434,7 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
     chatLogEl.scrollTop = chatLogEl.scrollHeight;
   }
 
-  function mountRoomPlayer(videoId, initialTime = 0, isPlaying = false) {
+  function mountRoomPlayer(videoId, initialTime = 0, isPlaying = false, initialPlaybackRate = 1) {
     const vid = store.getVideoById(videoId) || allVideos[0];
     if (!vid) return;
     if (roomPlayer) roomPlayer.destroy();
@@ -364,18 +448,43 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
       autoPlay: isPlaying,
       initialVolume: store.state.ui.playerVolume,
       initialMuted: store.state.ui.playerMuted,
+      initialPlaybackRate,
       controlsEnabled: isSelfHost(),
       onVolumeChange: ({ volume, muted }) => {
         store.setPlayerVolume(volume);
         store.setPlayerMuted(muted);
+      },
+      onPlaybackRateChange: (rate) => {
+        if (!isSelfHost()) return;
+        if (currentRoomState) currentRoomState.playbackRate = rate;
+        if (activeSocket?.readyState === WebSocket.OPEN) {
+          activeSocket.send(JSON.stringify({
+            type: 'player:sync',
+            payload: {
+              isPlaying: roomPlayer ? roomPlayer.isPlaying() : false,
+              currentTime: roomPlayer ? roomPlayer.getCurrentTime() : 0,
+              playbackRate: rate
+            }
+          }));
+        }
       },
       onStateChange: ({ isPlaying: nextPlay, currentTime: nextTime }) => {
         if (!isSelfHost()) return;
         if (activeSocket?.readyState === WebSocket.OPEN) {
           activeSocket.send(JSON.stringify({
             type: 'player:sync',
-            payload: { isPlaying: nextPlay, currentTime: nextTime }
+            payload: {
+              isPlaying: nextPlay,
+              currentTime: nextTime,
+              playbackRate: roomPlayer ? roomPlayer.getPlaybackRate() : 1
+            }
           }));
+        }
+      },
+      onEnded: () => {
+        if (!isSelfHost()) return;
+        if (currentRoomState?.queue?.length && activeSocket?.readyState === WebSocket.OPEN) {
+          activeSocket.send(JSON.stringify({ type: 'queue:next', payload: {} }));
         }
       }
     });
@@ -411,7 +520,7 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
         renderParticipants(payload.participants || []);
         if (chatLogEl) chatLogEl.innerHTML = '';
         (payload.messages || []).forEach(appendChatMessage);
-        mountRoomPlayer(payload.videoId, payload.currentTime, payload.isPlaying);
+        mountRoomPlayer(payload.videoId, payload.currentTime, payload.isPlaying, payload.playbackRate || 1);
       } else if (type === 'room:presence') {
         const wasHost = isSelfHost();
         if (currentRoomState) {
@@ -429,16 +538,28 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
           : (payload.systemMessage ? [payload.systemMessage] : []);
         sysList.forEach(appendChatMessage);
       } else if (type === 'player:sync') {
+        if (currentRoomState && payload.playbackRate !== undefined) {
+          currentRoomState.playbackRate = payload.playbackRate;
+        }
         roomPlayer?.applyRemoteSync({
           isPlaying: payload.isPlaying,
-          currentTime: payload.currentTime
+          currentTime: payload.currentTime,
+          playbackRate: payload.playbackRate
         });
       } else if (type === 'video:change') {
         if (currentRoomState) {
           currentRoomState.videoId = payload.videoId;
+          if (Array.isArray(payload.queue)) currentRoomState.queue = payload.queue;
+          if (payload.playbackRate !== undefined) currentRoomState.playbackRate = payload.playbackRate;
         }
         if (payload.systemMessage) appendChatMessage(payload.systemMessage);
-        mountRoomPlayer(payload.videoId, 0, payload.isPlaying);
+        mountRoomPlayer(payload.videoId, 0, payload.isPlaying, payload.playbackRate || currentRoomState?.playbackRate || 1);
+      } else if (type === 'room:queue') {
+        if (currentRoomState) {
+          currentRoomState.queue = payload.queue || [];
+        }
+        renderQueue(payload.queue || []);
+        if (payload.systemMessage) appendChatMessage(payload.systemMessage);
       } else if (type === 'chat:message') {
         appendChatMessage(payload);
       } else if (type === 'room:error') {
@@ -475,6 +596,27 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
     const nextId = videoSelectEl?.value;
     if (nextId && activeSocket?.readyState === WebSocket.OPEN) {
       activeSocket.send(JSON.stringify({ type: 'video:change', payload: { videoId: nextId } }));
+    }
+  });
+
+  queueAddBtn?.addEventListener('click', () => {
+    if (!isSelfHost()) {
+      showToast('Only the host can update the queue');
+      return;
+    }
+    const videoId = queueSelectEl?.value;
+    if (videoId && activeSocket?.readyState === WebSocket.OPEN) {
+      activeSocket.send(JSON.stringify({ type: 'queue:add', payload: { videoId } }));
+    }
+  });
+
+  queueNextBtn?.addEventListener('click', () => {
+    if (!isSelfHost()) {
+      showToast('Only the host can advance the queue');
+      return;
+    }
+    if (activeSocket?.readyState === WebSocket.OPEN) {
+      activeSocket.send(JSON.stringify({ type: 'queue:next', payload: {} }));
     }
   });
 

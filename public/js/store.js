@@ -209,23 +209,87 @@ class Store {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return createInitialState();
-      const parsed = JSON.parse(raw);
-      const base = createInitialState();
-      const mergedUser = { ...base.user, ...(parsed.user || {}) };
-      mergedUser.avatarUrl = migrateAssetUrl(mergedUser.avatarUrl);
-      return {
-        ...base,
-        ...parsed,
-        user: mergedUser,
-        learn: { ...base.learn, ...(parsed.learn || {}) },
-        videoBookmarks: Array.isArray(parsed.videoBookmarks) ? parsed.videoBookmarks : base.videoBookmarks,
-        capsule: { ...base.capsule, ...(parsed.capsule || {}) },
-        missions: { ...base.missions, ...(parsed.missions || {}) },
-        ui: { ...base.ui, ...(parsed.ui || {}) }
-      };
+      return this.normalizeState(JSON.parse(raw));
     } catch {
       return createInitialState();
     }
+  }
+
+  normalizeState(parsed) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return createInitialState();
+    }
+    const base = createInitialState();
+    const mergedUser = { ...base.user, ...(parsed.user && typeof parsed.user === 'object' ? parsed.user : {}) };
+    mergedUser.avatarUrl = migrateAssetUrl(mergedUser.avatarUrl);
+    return {
+      ...base,
+      ...parsed,
+      user: mergedUser,
+      customVideos: Array.isArray(parsed.customVideos) ? parsed.customVideos : base.customVideos,
+      videoEdits: parsed.videoEdits && typeof parsed.videoEdits === 'object' ? parsed.videoEdits : base.videoEdits,
+      deletedVideoIds: Array.isArray(parsed.deletedVideoIds) ? parsed.deletedVideoIds : base.deletedVideoIds,
+      likes: Array.isArray(parsed.likes) ? parsed.likes : base.likes,
+      dislikes: Array.isArray(parsed.dislikes) ? parsed.dislikes : base.dislikes,
+      subscriptions: Array.isArray(parsed.subscriptions) ? parsed.subscriptions : base.subscriptions,
+      watchHistory: Array.isArray(parsed.watchHistory) ? parsed.watchHistory : base.watchHistory,
+      watchLater: Array.isArray(parsed.watchLater) ? parsed.watchLater : base.watchLater,
+      playlists: Array.isArray(parsed.playlists) ? parsed.playlists : base.playlists,
+      comments: parsed.comments && typeof parsed.comments === 'object' ? parsed.comments : base.comments,
+      learn: { ...base.learn, ...(parsed.learn && typeof parsed.learn === 'object' ? parsed.learn : {}) },
+      videoBookmarks: Array.isArray(parsed.videoBookmarks) ? parsed.videoBookmarks : base.videoBookmarks,
+      capsule: { ...base.capsule, ...(parsed.capsule && typeof parsed.capsule === 'object' ? parsed.capsule : {}) },
+      missions: { ...base.missions, ...(parsed.missions && typeof parsed.missions === 'object' ? parsed.missions : {}) },
+      discussions: Array.isArray(parsed.discussions) ? parsed.discussions : base.discussions,
+      notifications: Array.isArray(parsed.notifications) ? parsed.notifications : base.notifications,
+      ui: { ...base.ui, ...(parsed.ui && typeof parsed.ui === 'object' ? parsed.ui : {}) }
+    };
+  }
+
+  exportStateBackup() {
+    const payload = {
+      app: 'ИСИTube',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      state: this.state
+    };
+    return JSON.stringify(payload, null, 2);
+  }
+
+  async importStateBackup(rawJson) {
+    let parsed;
+    try {
+      parsed = JSON.parse(String(rawJson || ''));
+    } catch {
+      throw new Error('Invalid JSON file.');
+    }
+
+    const candidate = parsed && typeof parsed === 'object' && parsed.state && typeof parsed.state === 'object'
+      ? parsed.state
+      : parsed;
+
+    const knownKeys = ['user', 'watchHistory', 'videoBookmarks', 'learn', 'capsule', 'playlists'];
+    const looksValid = Boolean(
+      candidate &&
+      typeof candidate === 'object' &&
+      !Array.isArray(candidate) &&
+      knownKeys.some((k) => k in candidate)
+    );
+
+    if (!looksValid) {
+      throw new Error('This file is not a valid ИСИTube backup.');
+    }
+
+    this.state = this.normalizeState(candidate);
+    this.save();
+    await this.hydrateUploadedMedia().catch(() => {});
+
+    return {
+      bookmarks: this.state.videoBookmarks.length,
+      history: this.state.watchHistory.length,
+      memories: this.state.capsule.memories.length,
+      playlists: this.state.playlists.length
+    };
   }
 
   save() {

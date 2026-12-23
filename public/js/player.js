@@ -22,11 +22,13 @@ export function createVideoPlayer(container, {
   autoPlay = false,
   initialVolume = 0.75,
   initialMuted = false,
+  initialPlaybackRate = 1,
   controlsEnabled = true,
   bookmarks = [],
   onTimeUpdate,
   onStateChange,
   onVolumeChange,
+  onPlaybackRateChange,
   onEnded,
   onQuickBookmark,
   onToggleDistractionFree,
@@ -38,7 +40,8 @@ export function createVideoPlayer(container, {
   let totalDuration = Math.max(1, Number(video?.durationSec) || 120);
   let playing = autoPlay;
   let currentTime = Math.max(0, Math.min(Number(initialTime) || 0, Math.max(0, totalDuration - 0.5)));
-  let playbackRate = 1;
+  const allowedRates = [0.5, 1, 1.5, 2];
+  let playbackRate = allowedRates.includes(Number(initialPlaybackRate)) ? Number(initialPlaybackRate) : 1;
   let volume = Math.max(0, Math.min(1, Number.isFinite(Number(initialVolume)) ? Number(initialVolume) : 0.75));
   let muted = Boolean(initialMuted) || volume === 0;
   let playbackControlsEnabled = Boolean(controlsEnabled);
@@ -570,10 +573,9 @@ export function createVideoPlayer(container, {
     seek(Number(e.target.value), 'local');
   });
 
-  function setPlaybackRate(nextRate) {
-    const allowed = [0.5, 1, 1.5, 2];
+  function setPlaybackRate(nextRate, source = 'local') {
     const parsed = Number(nextRate);
-    playbackRate = allowed.includes(parsed) ? parsed : 1;
+    playbackRate = allowedRates.includes(parsed) ? parsed : 1;
     if (nativeEl) nativeEl.playbackRate = playbackRate;
     if (speedBtn) {
       speedBtn.textContent = `${playbackRate}x`;
@@ -588,6 +590,9 @@ export function createVideoPlayer(container, {
       const checkEl = opt.querySelector('.player-speed-check');
       if (checkEl) checkEl.textContent = selected ? '✓' : '';
     });
+    if (source === 'local') {
+      onPlaybackRateChange?.(playbackRate);
+    }
   }
 
   speedBtn?.addEventListener('click', (e) => {
@@ -602,7 +607,7 @@ export function createVideoPlayer(container, {
     opt.addEventListener('click', (e) => {
       e.stopPropagation();
       if (!playbackControlsEnabled) return;
-      setPlaybackRate(Number(opt.dataset.speedRate));
+      setPlaybackRate(Number(opt.dataset.speedRate), 'local');
       closeSpeedMenu();
       speedBtn?.focus();
     });
@@ -628,6 +633,7 @@ export function createVideoPlayer(container, {
 
   fsBtn.addEventListener('click', toggleFullscreen);
 
+  setPlaybackRate(playbackRate, 'init');
   syncUi();
 
   return {
@@ -652,7 +658,10 @@ export function createVideoPlayer(container, {
       activeBookmarks = Array.isArray(nextBookmarks) ? nextBookmarks : [];
       renderBookmarkPins();
     },
-    applyRemoteSync: ({ isPlaying, currentTime: remoteTime }) => {
+    applyRemoteSync: ({ isPlaying, currentTime: remoteTime, playbackRate: remoteRate }) => {
+      if (typeof remoteRate === 'number' && allowedRates.includes(remoteRate) && remoteRate !== playbackRate) {
+        setPlaybackRate(remoteRate, 'remote');
+      }
       const diffThreshold = isPlaying ? 0.8 : 0.2;
       if (typeof remoteTime === 'number' && Math.abs(remoteTime - currentTime) > diffThreshold) {
         seek(remoteTime, 'remote');

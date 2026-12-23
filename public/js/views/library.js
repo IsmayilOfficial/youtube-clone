@@ -103,6 +103,20 @@ export function renderProfileView(container, navigate) {
         </div>
       </div>
 
+      <section class="surface-card" style="margin-bottom:32px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;">
+        <div>
+          <h2 style="font-size:1.1rem;margin-bottom:4px;">Local Backup &amp; Portability</h2>
+          <p style="font-size:0.86rem;color:var(--text-secondary);max-width:62ch;">
+            Export your watch progress, timestamp bookmarks, study notes, playlists, and Time Capsule memories as JSON, or restore from a previous backup file.
+          </p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-secondary btn-sm" id="profile-export-backup">Export Backup (JSON)</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="profile-import-backup-btn">Import Backup (JSON)</button>
+          <input type="file" id="profile-import-file" accept=".json,application/json" hidden />
+        </div>
+      </section>
+
       <h2 class="section-title" style="margin-bottom:16px;">Your Uploaded Videos</h2>
       ${myVideos.length
         ? `<div class="video-grid">${myVideos.map((v) => renderVideoCard(v)).join('')}</div>`
@@ -118,6 +132,37 @@ export function renderProfileView(container, navigate) {
   container.querySelector('#profile-studio-btn')?.addEventListener('click', () => navigate('studio'));
   container.querySelector('#profile-learn-btn')?.addEventListener('click', () => navigate('learn'));
   container.querySelector('#profile-empty-upload')?.addEventListener('click', () => navigate('studio'));
+
+  container.querySelector('#profile-export-backup')?.addEventListener('click', () => {
+    const json = store.exportStateBackup();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `isitube-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('Exported ИСИTube backup JSON');
+  });
+
+  const importBtn = container.querySelector('#profile-import-backup-btn');
+  const importInput = container.querySelector('#profile-import-file');
+  importBtn?.addEventListener('click', () => importInput?.click());
+  importInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const summary = await store.importStateBackup(text);
+      showToast(`Backup restored (${summary.bookmarks} bookmarks, ${summary.history} watched)`);
+      renderProfileView(container, navigate);
+    } catch (err) {
+      showToast(err?.message || 'Failed to import backup JSON');
+      importInput.value = '';
+    }
+  });
 }
 
 export function renderSubscriptionsView(container, navigate) {

@@ -23,6 +23,13 @@ app.use(express.static(PUBLIC_DIR, {
 // Note: Ephemeral in-memory storage; clears when server restarts.
 const rooms = new Map();
 
+const ALLOWED_PLAYBACK_RATES = [0.5, 1, 1.5, 2];
+
+function normalizePlaybackRate(rate) {
+  const num = Number(rate);
+  return ALLOWED_PLAYBACK_RATES.includes(num) ? num : 1;
+}
+
 function seedInitialRooms() {
   const now = Date.now();
   rooms.set('LAB-404', {
@@ -33,6 +40,8 @@ function seedInitialRooms() {
     hostName: 'Elena Vance',
     isPlaying: false,
     currentTime: 42,
+    playbackRate: 1,
+    queue: [],
     updatedAt: now,
     participants: new Map(),
     messages: [
@@ -53,6 +62,8 @@ function seedInitialRooms() {
     hostName: 'Marcus Koval',
     isPlaying: false,
     currentTime: 18,
+    playbackRate: 1,
+    queue: [],
     updatedAt: now,
     participants: new Map(),
     messages: [
@@ -72,7 +83,7 @@ seedInitialRooms();
 function getEffectiveTime(room) {
   let effectiveTime = room.currentTime;
   if (room.isPlaying) {
-    effectiveTime += (Date.now() - room.updatedAt) / 1000;
+    effectiveTime += ((Date.now() - room.updatedAt) / 1000) * (room.playbackRate || 1);
   }
   return Number(Math.max(0, effectiveTime).toFixed(2));
 }
@@ -86,6 +97,8 @@ function serializeRoom(room) {
     hostName: room.hostName,
     isPlaying: room.isPlaying,
     currentTime: getEffectiveTime(room),
+    playbackRate: room.playbackRate || 1,
+    queue: Array.isArray(room.queue) ? room.queue : [],
     updatedAt: room.updatedAt,
     participants: Array.from(room.participants.values()),
     messages: room.messages.slice(-50)
@@ -193,6 +206,8 @@ app.post('/api/rooms', (req, res) => {
     hostName: String(hostName || 'Creator').slice(0, 40),
     isPlaying: false,
     currentTime: 0,
+    playbackRate: 1,
+    queue: [],
     updatedAt: Date.now(),
     participants: new Map(),
     messages: [
@@ -253,6 +268,8 @@ wss.on('connection', (ws) => {
           hostName: nickname,
           isPlaying: false,
           currentTime: 0,
+          playbackRate: 1,
+          queue: [],
           updatedAt: Date.now(),
           participants: new Map(),
           messages: []
@@ -311,7 +328,7 @@ wss.on('connection', (ws) => {
           type: 'room:error',
           payload: {
             code: 'HOST_ONLY',
-            message: 'Only the room host can play, pause, or seek.'
+            message: 'Only the room host can play, pause, seek, or change speed.'
           }
         }));
         ws.send(JSON.stringify({
@@ -319,6 +336,7 @@ wss.on('connection', (ws) => {
           payload: {
             isPlaying: room.isPlaying,
             currentTime: getEffectiveTime(room),
+            playbackRate: room.playbackRate || 1,
             updatedAt: room.updatedAt,
             actorName: room.hostName
           }
@@ -328,6 +346,9 @@ wss.on('connection', (ws) => {
 
       room.isPlaying = Boolean(payload?.isPlaying);
       room.currentTime = Math.max(0, Number(payload?.currentTime) || 0);
+      if (payload?.playbackRate !== undefined) {
+        room.playbackRate = normalizePlaybackRate(payload.playbackRate);
+      }
       room.updatedAt = Date.now();
 
       broadcastToRoom(ws.roomCode, {
@@ -335,6 +356,7 @@ wss.on('connection', (ws) => {
         payload: {
           isPlaying: room.isPlaying,
           currentTime: room.currentTime,
+          playbackRate: room.playbackRate,
           updatedAt: room.updatedAt,
           actorName: ws.userName
         }
@@ -356,6 +378,9 @@ wss.on('connection', (ws) => {
 
       const nextVideoId = String(payload?.videoId || '').trim();
       if (!nextVideoId) return;
+      if (payload?.fromQueueEntryId) {
+        room.queue = (room.queue || []).filter((q) => q.id !== payload.fromQueueEntryId);
+      }
       room.videoId = nextVideoId;
       room.currentTime = 0;
       room.isPlaying = true;
@@ -376,6 +401,105 @@ wss.on('connection', (ws) => {
           videoId: room.videoId,
           isPlaying: room.isPlaying,
           currentTime: 0,
+          playbackRate: room.playbackRate || 1,
+          queue: room.queue || [],
+          updatedAt: room.updatedAt,
+          systemMessage: sysMsg
+        }
+      });
+    }
+
+    if (type === 'queue:add' && ws.roomCode && rooms.has(ws.roomCode)) {
+      const room = rooms.get(ws.roomCode);
+      if (room.hostId !== ws.participantId) {
+        ws.send(JSON.stringify({
+          type: 'room:error',
+          payload: { code: 'HOST_ONLY', message: 'Only the room host can update the queue.' }
+        }));
+        return;
+      }
+      const videoId = String(payload?.videoId || '').trim();
+      if (!videoId) return;
+      room.queue = Array.isArray(room.queue) ? room.queue : [];
+      if (room.queue.length >= 25) {
+        ws.send(JSON.stringify({
+          type: 'room:error',
+          payload: { code: 'QUEUE_FULL', message: 'Room queue is full (25 items max).' }
+        }));
+        return;
+      }
+      const entry = {
+        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        videoId
+      };
+      room.queue.push(entry);
+      const sysMsg = {
+        id: `qadd-${Date.now()}-${ws.participantId}`,
+        author: 'System',
+        text: `${ws.userName} added a video to the room queue.`,
+        timestamp: Date.now(),
+        isSystem: true
+      };
+      pushRoomMessage(room, sysMsg);
+      broadcastToRoom(ws.roomCode, {
+        type: 'room:queue',
+        payload: {
+          queue: room.queue,
+          systemMessage: sysMsg
+        }
+      });
+    }
+
+    if (type === 'queue:remove' && ws.roomCode && rooms.has(ws.roomCode)) {
+      const room = rooms.get(ws.roomCode);
+      if (room.hostId !== ws.participantId) {
+        ws.send(JSON.stringify({
+          type: 'room:error',
+          payload: { code: 'HOST_ONLY', message: 'Only the room host can update the queue.' }
+        }));
+        return;
+      }
+      const entryId = String(payload?.entryId || '').trim();
+      if (!entryId) return;
+      room.queue = (room.queue || []).filter((q) => q.id !== entryId);
+      broadcastToRoom(ws.roomCode, {
+        type: 'room:queue',
+        payload: { queue: room.queue }
+      });
+    }
+
+    if (type === 'queue:next' && ws.roomCode && rooms.has(ws.roomCode)) {
+      const room = rooms.get(ws.roomCode);
+      if (room.hostId !== ws.participantId) {
+        ws.send(JSON.stringify({
+          type: 'room:error',
+          payload: { code: 'HOST_ONLY', message: 'Only the room host can advance the queue.' }
+        }));
+        return;
+      }
+      room.queue = Array.isArray(room.queue) ? room.queue : [];
+      const nextItem = room.queue.shift();
+      if (!nextItem) return;
+      room.videoId = nextItem.videoId;
+      room.currentTime = 0;
+      room.isPlaying = true;
+      room.updatedAt = Date.now();
+      const sysMsg = {
+        id: `qnext-${Date.now()}-${ws.participantId}`,
+        author: 'System',
+        text: `${ws.userName} started the next queued video.`,
+        timestamp: Date.now(),
+        isSystem: true
+      };
+      pushRoomMessage(room, sysMsg);
+      broadcastToRoom(ws.roomCode, {
+        type: 'video:change',
+        payload: {
+          videoId: room.videoId,
+          isPlaying: room.isPlaying,
+          currentTime: 0,
+          playbackRate: room.playbackRate || 1,
+          queue: room.queue,
           updatedAt: room.updatedAt,
           systemMessage: sysMsg
         }

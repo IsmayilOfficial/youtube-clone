@@ -44,6 +44,10 @@ export function renderHomeView(container, navigate) {
   // Recently uploaded vs recommended
   const recentVideos = [...allVideos].sort((a, b) => a.uploadedDaysAgo - b.uploadedDaysAgo).slice(0, 4);
   const activeMissions = store.getMissions().filter((m) => m.status === 'Active');
+  const renderHomeCard = (video) => {
+    const progressSec = store.getWatchProgress(video.id);
+    return renderVideoCard(video, { showProgress: progressSec > 0, progressSec });
+  };
 
   container.innerHTML = `
     <div class="container-wide">
@@ -57,7 +61,7 @@ export function renderHomeView(container, navigate) {
             <button type="button" class="btn btn-secondary btn-sm" id="home-clear-search">Clear Search</button>
           </div>
           ${filteredVideos.length
-            ? `<div class="video-grid">${filteredVideos.map((v) => renderVideoCard(v)).join('')}</div>`
+            ? `<div class="video-grid">${filteredVideos.map(renderHomeCard).join('')}</div>`
             : `<div class="empty-state">
                 <h3>No matching videos found</h3>
                 <p>Try searching for another skill, creator, or click Surprise Me to explore something unexpected.</p>
@@ -145,7 +149,7 @@ export function renderHomeView(container, navigate) {
             `).join('')}
           </div>
           ${filteredVideos.length
-            ? `<div class="video-grid">${filteredVideos.map((v) => renderVideoCard(v)).join('')}</div>`
+            ? `<div class="video-grid">${filteredVideos.map(renderHomeCard).join('')}</div>`
             : `<div class="empty-state">
                 <h3>No videos in "${escapeHtml(activeCategory)}" yet</h3>
                 <p>Switch back to All categories or upload your own video in Creator Studio.</p>
@@ -224,7 +228,7 @@ export function renderHomeView(container, navigate) {
             </div>
           </div>
           <div class="video-grid">
-            ${recentVideos.map((v) => renderVideoCard(v)).join('')}
+            ${recentVideos.map(renderHomeCard).join('')}
           </div>
         </section>
       `}

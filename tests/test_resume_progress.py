@@ -46,9 +46,12 @@ def test_watch_progress_saves_and_resumes_without_reset(page, live_server):
     saved_before_leave = _get_saved_progress(page, video_id)
     assert saved_before_leave >= 44, f"Expected saved progress >= 44s, got {saved_before_leave}"
 
-    # Navigate away and return without ?t=
+    # Navigate away to Home and verify resume progress bar renders on the card
     page.goto(f"{live_server}/#/home")
     expect(page.locator(".hero-headline")).to_be_visible()
+    css_card = page.locator(f'.video-card[data-video-id="{video_id}"]').first
+    expect(css_card.locator(".progress-fill")).to_be_visible()
+    expect(css_card).to_contain_text("Resume")
 
     page.goto(f"{live_server}/#/watch/{video_id}")
     expect(page.locator("#p-play-btn")).to_be_visible()

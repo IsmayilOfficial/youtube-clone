@@ -156,8 +156,9 @@ export function renderThumbnailMarkup(video) {
 export function renderVideoCard(video, { showProgress = false, progressSec = 0 } = {}) {
   const creator = getCreator(video.creatorId);
   const isSaved = store.state.watchLater.includes(video.id);
-  const progressPct = showProgress && video.durationSec > 0
-    ? Math.min(100, Math.round((progressSec / video.durationSec) * 100))
+  const hasProgress = showProgress && Number(progressSec) > 0;
+  const progressPct = hasProgress && video.durationSec > 0
+    ? Math.max(4, Math.min(100, Math.round((progressSec / video.durationSec) * 100)))
     : 0;
 
   return `
@@ -178,8 +179,12 @@ export function renderVideoCard(video, { showProgress = false, progressSec = 0 }
           </svg>
         </button>
         <span class="video-duration">${formatDuration(video.durationSec)}</span>
+        ${hasProgress ? `
+          <div class="progress-track" style="position:absolute;left:0;right:0;bottom:0;height:4px;border-radius:0;background:rgba(255,255,255,0.18);z-index:2;" aria-label="Watched ${progressPct}%">
+            <div class="progress-fill" style="width:${progressPct}%"></div>
+          </div>
+        ` : ''}
       </div>
-      ${showProgress ? `<div class="progress-track" style="height:4px;border-radius:0;"><div class="progress-fill" style="width:${progressPct}%"></div></div>` : ''}
       <div class="video-card-body">
         <div class="creator-avatar-sm" data-action="channel" data-creator-id="${escapeHtml(creator.id)}" role="button" tabindex="0" aria-label="Open ${escapeHtml(creator.name)} channel">
           ${renderAvatarMarkup(creator)}
@@ -192,6 +197,7 @@ export function renderVideoCard(video, { showProgress = false, progressSec = 0 }
             <span class="tabular-nums">${formatViews(video.views)} views</span>
             <span aria-hidden="true">&middot;</span>
             <span>${formatRelativeDays(video.uploadedDaysAgo)}</span>
+            ${hasProgress ? `<span aria-hidden="true">&middot;</span><span class="mono" style="color:var(--accent-blue);font-size:0.76rem;">Resume ${formatDuration(progressSec)}</span>` : ''}
           </div>
         </div>
       </div>

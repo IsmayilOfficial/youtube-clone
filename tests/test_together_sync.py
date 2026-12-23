@@ -59,25 +59,33 @@ def test_two_user_room_sync_host_permissions_and_host_transfer(browser, live_ser
         expect(page_viewer.locator("#p-speed-btn")).to_be_disabled()
         expect(page_viewer.locator("#room-video-select")).to_be_disabled()
         expect(page_viewer.locator("#room-switch-vid-btn")).to_be_disabled()
+        expect(page_viewer.locator("#room-queue-select")).to_be_disabled()
+        expect(page_viewer.locator("#room-queue-add-btn")).to_be_disabled()
+        expect(page_viewer.locator("#room-queue-next-btn")).to_be_disabled()
 
-        # 3. Server rejects spoofed playback/video messages from non-host
+        # 3. Server rejects spoofed playback/video/queue messages from non-host
         page_viewer.evaluate(
             """() => {
                 window.__lastRoomWs.send(JSON.stringify({
                     type: 'player:sync',
-                    payload: { isPlaying: true, currentTime: 88 }
+                    payload: { isPlaying: true, currentTime: 88, playbackRate: 2 }
                 }));
                 window.__lastRoomWs.send(JSON.stringify({
                     type: 'video:change',
                     payload: { videoId: 'vid-modular-synth' }
+                }));
+                window.__lastRoomWs.send(JSON.stringify({
+                    type: 'queue:add',
+                    payload: { videoId: 'vid-orbital-mechanics' }
                 }));
             }"""
         )
         expect(page_viewer.locator("#toast-root")).to_contain_text("Only the room host")
         expect(page_host.locator("#p-play-btn")).to_have_text("Play")
         expect(page_host.locator("#room-video-title")).to_contain_text("HTML Fundamentals")
+        expect(page_host.locator("#room-queue-count")).to_have_text("0 queued")
 
-        # 4. Host seeks, plays, and switches video -> Viewer syncs automatically
+        # 4. Host seeks, plays, changes playback speed, switches video, and manages shared queue -> Viewer syncs
         page_host.locator("#player-scrubber").evaluate(
             """(el) => {
                 el.value = '30';
@@ -91,11 +99,26 @@ def test_two_user_room_sync_host_permissions_and_host_transfer(browser, live_ser
             "() => Number(document.querySelector('#player-scrubber')?.value || 0) >= 28"
         )
 
+        page_host.locator("#p-speed-btn").click()
+        page_host.locator('[data-speed-rate="1.5"]').click()
+        expect(page_host.locator("#p-speed-btn")).to_have_text("1.5x")
+        expect(page_viewer.locator("#p-speed-btn")).to_have_text("1.5x")
+
+        page_host.locator("#room-queue-select").select_option("vid-orbital-mechanics")
+        page_host.locator("#room-queue-add-btn").click()
+        expect(page_viewer.locator("#room-queue-count")).to_have_text("1 queued")
+        expect(page_viewer.locator("#room-queue-list")).to_contain_text("Lagrange Points")
+
         page_host.locator("#room-video-select").select_option("vid-modular-synth")
         page_host.locator("#room-switch-vid-btn").click()
         expect(page_viewer.locator("#room-video-title")).to_contain_text(
             "Harmonic Sculpting with Subtractive & FM Synthesis"
         )
+        expect(page_viewer.locator("#p-speed-btn")).to_have_text("1.5x")
+
+        page_host.locator("#room-queue-next-btn").click()
+        expect(page_viewer.locator("#room-video-title")).to_contain_text("Lagrange Points")
+        expect(page_viewer.locator("#room-queue-count")).to_have_text("0 queued")
 
         # 5. Chat works for all participants
         page_viewer.locator("#room-chat-input").fill("Hello from Bob")
@@ -108,6 +131,7 @@ def test_two_user_room_sync_host_permissions_and_host_transfer(browser, live_ser
         expect(page_viewer.locator("#room-chat-log")).to_contain_text("Bob is now the host.")
         expect(page_viewer.locator("#p-play-btn")).to_be_enabled()
         expect(page_viewer.locator("#room-switch-vid-btn")).to_be_enabled()
+        expect(page_viewer.locator("#room-queue-add-btn")).to_be_enabled()
 
         # Newly promoted host can control playback
         expect(page_viewer.locator("#p-play-btn")).to_have_text("Pause")
