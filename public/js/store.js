@@ -650,6 +650,82 @@ class Store {
     this.save();
   }
 
+  searchStudyIndex(rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    const allVideos = this.getAllVideos();
+    const videoById = new Map(allVideos.map((v) => [v.id, v]));
+    const matchedVideoIds = new Set();
+
+    if (!q) {
+      return { notes: [], bookmarks: [], chapters: [], matchedVideoIds };
+    }
+
+    const notes = [];
+    for (const note of this.state.learn.notes || []) {
+      const vid = videoById.get(note.videoId);
+      if (!vid) continue;
+      if (
+        String(note.text || '').toLowerCase().includes(q) ||
+        vid.title.toLowerCase().includes(q)
+      ) {
+        matchedVideoIds.add(vid.id);
+        notes.push({
+          kind: 'note',
+          id: note.id,
+          videoId: vid.id,
+          videoTitle: vid.title,
+          timeSec: Math.max(0, Number(note.timeSec) || 0),
+          title: note.text,
+          snippet: vid.category
+        });
+      }
+    }
+
+    const bookmarks = [];
+    for (const bm of this.state.videoBookmarks || []) {
+      const vid = videoById.get(bm.videoId);
+      if (!vid) continue;
+      if (
+        String(bm.label || '').toLowerCase().includes(q) ||
+        String(bm.note || '').toLowerCase().includes(q) ||
+        vid.title.toLowerCase().includes(q)
+      ) {
+        matchedVideoIds.add(vid.id);
+        bookmarks.push({
+          kind: 'bookmark',
+          id: bm.id,
+          videoId: vid.id,
+          videoTitle: vid.title,
+          timeSec: Math.max(0, Number(bm.timeSec) || 0),
+          title: bm.label || 'Bookmarked Moment',
+          snippet: bm.note || ''
+        });
+      }
+    }
+
+    const chapters = [];
+    for (const vid of allVideos) {
+      for (const ch of vid.chapters || []) {
+        if (
+          String(ch.title || '').toLowerCase().includes(q) ||
+          vid.title.toLowerCase().includes(q)
+        ) {
+          matchedVideoIds.add(vid.id);
+          chapters.push({
+            kind: 'chapter',
+            videoId: vid.id,
+            videoTitle: vid.title,
+            timeSec: Math.max(0, Number(ch.time) || 0),
+            title: ch.title,
+            snippet: vid.category
+          });
+        }
+      }
+    }
+
+    return { notes, bookmarks, chapters, matchedVideoIds };
+  }
+
   // Time Capsule
   createCapsuleCollection(name, description = '') {
     const trimmed = String(name || '').trim();
@@ -743,8 +819,26 @@ class Store {
     this.save();
   }
 
+  normalizeQuiz(rawQuiz) {
+    if (!rawQuiz || typeof rawQuiz !== 'object') return null;
+    const question = String(rawQuiz.question || '').trim();
+    const options = Array.isArray(rawQuiz.options)
+      ? rawQuiz.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 4)
+      : [];
+    if (!question || options.length < 2) return null;
+    const rawIdx = Number(rawQuiz.correctIndex);
+    const correctIndex = Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < options.length ? rawIdx : 0;
+    const explanation = String(rawQuiz.explanation || '').trim() || `Correct answer: ${options[correctIndex]}`;
+    return {
+      question,
+      options,
+      correctIndex,
+      explanation
+    };
+  }
+
   // Studio Uploads & Channel Management
-  async uploadVideo({ title, description, category, durationSec, visualTheme, videoFile, videoBlobUrl, chapters }) {
+  async uploadVideo({ title, description, category, durationSec, visualTheme, videoFile, videoBlobUrl, chapters, quiz }) {
     const id = `vid-user-${Date.now()}`;
     let hasLocalFile = false;
 
@@ -757,6 +851,8 @@ class Store {
       this.sessionBlobUrls.set(id, videoBlobUrl);
       hasLocalFile = true;
     }
+
+    const normalizedQuiz = this.normalizeQuiz(quiz);
 
     const video = {
       id,
@@ -774,7 +870,8 @@ class Store {
       thumbnailUrl: null,
       hasLocalFile,
       tags: [category?.toLowerCase() || 'original', 'creator studio'],
-      chapters: chapters && chapters.length ? chapters : [{ time: 0, title: 'Introduction' }]
+      chapters: chapters && chapters.length ? chapters : [{ time: 0, title: 'Introduction' }],
+      ...(normalizedQuiz ? { quiz: normalizedQuiz } : {})
     };
     this.state.customVideos.unshift(video);
     this.pushNotification({
@@ -787,9 +884,13 @@ class Store {
   }
 
   updateVideo(videoId, patch) {
+    const nextPatch = { ...patch };
+    if ('quiz' in nextPatch) {
+      nextPatch.quiz = this.normalizeQuiz(nextPatch.quiz);
+    }
     this.state.videoEdits[videoId] = {
       ...(this.state.videoEdits[videoId] || {}),
-      ...patch
+      ...nextPatch
     };
     this.save();
   }

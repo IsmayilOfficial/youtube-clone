@@ -1,3 +1,4 @@
+import re
 from playwright.sync_api import expect
 
 
@@ -46,3 +47,26 @@ def test_timestamp_bookmarks_crud_jump_reload_and_xss_safety(page, live_server):
     page.locator("[data-bm-del]").first.click()
     expect(page.locator("#player-bookmark-pins .player-bookmark-pin")).to_have_count(0)
     expect(page.locator("#ts-bookmarks-list")).to_contain_text("No timestamp bookmarks yet")
+
+
+def test_chapter_markers_on_scrubber_navigation(page, live_server):
+    page.goto(f"{live_server}/#/watch/vid-web-arch")
+    markers = page.locator("#player-chapter-markers .player-chapter-marker")
+    expect(markers).to_have_count(4)
+
+    # First chapter (0:00) starts active
+    expect(markers.nth(0)).to_have_class(re.compile(r"is-active"))
+
+    # Hovering a chapter marker shows timestamp + chapter title tooltip
+    third_marker = markers.nth(2)
+    third_marker.hover()
+    tooltip = page.locator("#player-scrubber-tooltip")
+    expect(tooltip).to_be_visible()
+    expect(tooltip).to_contain_text("03:50")
+    expect(tooltip).to_contain_text("Interactive forms & native validation")
+
+    # Clicking the chapter marker jumps playback to that chapter's timestamp
+    third_marker.click()
+    expect(page.locator("#p-time-label")).to_contain_text("03:50")
+    expect(third_marker).to_have_class(re.compile(r"is-active"))
+

@@ -4,6 +4,102 @@ import { escapeHtml, formatViews, formatDuration, openModal, showToast } from '.
 
 let studioTab = 'overview';
 
+function parseChaptersText(rawText) {
+  const lines = String(rawText || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.map((line) => {
+    const m = line.match(/^(\d+):(\d{2})\s+(.+)$/);
+    if (!m) return { time: 0, title: line };
+    return { time: Number(m[1]) * 60 + Number(m[2]), title: m[3].trim() };
+  });
+}
+
+function formatChaptersText(chapters = []) {
+  return (chapters || [])
+    .map((c) => `${formatDuration(c.time)} ${c.title}`)
+    .join('\n');
+}
+
+function readQuizFields(root, prefix) {
+  const enabled = root.querySelector(`#${prefix}-quiz-enabled`)?.checked;
+  if (!enabled) return { quiz: null, error: null };
+
+  const question = (root.querySelector(`#${prefix}-quiz-question`)?.value || '').trim();
+  const rawOptions = [0, 1, 2, 3].map((idx) =>
+    (root.querySelector(`#${prefix}-quiz-opt-${idx}`)?.value || '').trim()
+  );
+  const rawCorrect = Number(root.querySelector(`#${prefix}-quiz-correct`)?.value || 0);
+  const explanation = (root.querySelector(`#${prefix}-quiz-explanation`)?.value || '').trim();
+
+  const kept = rawOptions
+    .map((text, idx) => ({ text, idx }))
+    .filter((item) => Boolean(item.text));
+
+  if (!question) {
+    return { quiz: null, error: 'Enter a checkpoint quiz question or uncheck the quiz option.' };
+  }
+  if (kept.length < 2) {
+    return { quiz: null, error: 'Provide at least 2 answer choices for the checkpoint quiz.' };
+  }
+
+  const mappedCorrect = kept.findIndex((item) => item.idx === rawCorrect);
+  return {
+    quiz: {
+      question,
+      options: kept.map((item) => item.text),
+      correctIndex: mappedCorrect >= 0 ? mappedCorrect : 0,
+      explanation
+    },
+    error: null
+  };
+}
+
+function renderQuizEditorFields(prefix, quiz = null) {
+  const hasQuiz = Boolean(quiz && quiz.question && Array.isArray(quiz.options) && quiz.options.length >= 2);
+  const opts = quiz?.options || [];
+  const correctIdx = Number.isInteger(quiz?.correctIndex) ? quiz.correctIndex : 0;
+
+  return `
+    <div style="margin:14px 0 18px;padding:14px;border-radius:var(--radius-md);background:var(--bg-elevated);border:1px solid var(--border-subtle);">
+      <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;font-size:0.9rem;">
+        <input id="${prefix}-quiz-enabled" type="checkbox" ${hasQuiz ? 'checked' : ''} />
+        <span>Include Interactive Checkpoint Quiz</span>
+      </label>
+      <p style="font-size:0.8rem;color:var(--text-muted);margin:4px 0 0 24px;">
+        Appears in the Watch View Learning panel so viewers can verify understanding.
+      </p>
+
+      <div id="${prefix}-quiz-fields" ${hasQuiz ? '' : 'hidden'} style="margin-top:14px;display:flex;flex-direction:column;gap:10px;">
+        <div class="form-field" style="margin-bottom:0;">
+          <label class="form-label" for="${prefix}-quiz-question">Checkpoint Question</label>
+          <input id="${prefix}-quiz-question" class="input" type="text" value="${escapeHtml(quiz?.question || '')}" placeholder="e.g. Which constraint reduces state drift in local-first apps?" />
+        </div>
+        <div class="split-2col" style="gap:10px;">
+          ${[0, 1, 2, 3].map((i) => `
+            <div class="form-field" style="margin-bottom:0;">
+              <label class="form-label" for="${prefix}-quiz-opt-${i}">Choice ${i + 1}${i < 2 ? '' : ' (Optional)'}</label>
+              <input id="${prefix}-quiz-opt-${i}" class="input" type="text" value="${escapeHtml(opts[i] || '')}" placeholder="Option ${i + 1}" />
+            </div>
+          `).join('')}
+        </div>
+        <div class="split-2col" style="gap:10px;">
+          <div class="form-field" style="margin-bottom:0;">
+            <label class="form-label" for="${prefix}-quiz-correct">Correct Choice</label>
+            <select id="${prefix}-quiz-correct" class="select">
+              ${[0, 1, 2, 3].map((i) => `
+                <option value="${i}" ${correctIdx === i ? 'selected' : ''}>Choice ${i + 1}</option>
+              `).join('')}
+            </select>
+          </div>
+          <div class="form-field" style="margin-bottom:0;">
+            <label class="form-label" for="${prefix}-quiz-explanation">Explanation (shown after answer)</label>
+            <input id="${prefix}-quiz-explanation" class="input" type="text" value="${escapeHtml(quiz?.explanation || '')}" placeholder="Why this option is right..." />
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderStudioView(container, navigate, queryParams = {}) {
   if (queryParams.tab) studioTab = queryParams.tab;
   const allVideos = store.getAllVideos();
@@ -12,6 +108,8 @@ export function renderStudioView(container, navigate, queryParams = {}) {
 
   const totalViews = myVideos.reduce((acc, v) => acc + v.views, 0) + 18420;
   const totalLikes = myVideos.reduce((acc, v) => acc + v.likes, 0) + 1640;
+  const quizCount = allVideos.filter((v) => Boolean(v.quiz)).length;
+  const studySignalsCount = (store.state.learn.notes || []).length + (store.state.videoBookmarks || []).length;
 
   // Flatten comments across user's videos + curated sample comments
   const allCommentRows = [];
@@ -30,14 +128,14 @@ export function renderStudioView(container, navigate, queryParams = {}) {
         <div>
           <div style="font-size:0.82rem;color:var(--accent-blue);font-weight:600;margin-bottom:4px;">Creator Workspace</div>
           <h1 style="font-size:1.85rem;">Creator Studio</h1>
-          <p class="section-subtitle">Upload videos, manage your library, customize your channel, and track mission participation.</p>
+          <p class="section-subtitle">Upload videos, author interactive checkpoint quizzes, manage chapters, and customize your channel.</p>
         </div>
         <button type="button" class="btn btn-primary" id="studio-quick-upload">Upload Video</button>
       </div>
 
       <div class="surface-card" style="margin-bottom:22px;padding:12px 18px;border-color:rgba(139,92,246,0.35);font-size:0.85rem;color:var(--text-secondary);">
-        <strong style="color:var(--text-primary);">Sample Data Notice:</strong>
-        Audience reach, watch-time trends, and baseline engagement figures are local sample analytics combined with your real local uploads, edits, and comments.
+        <strong style="color:var(--text-primary);">Local Creator Workspace:</strong>
+        Uploads, chapters, and custom checkpoint quizzes persist locally in IndexedDB and browser storage, combined with baseline channel analytics.
       </div>
 
       <!-- Studio Tabs -->
@@ -64,16 +162,16 @@ export function renderStudioView(container, navigate, queryParams = {}) {
               <div class="mono" style="font-size:1.65rem;font-weight:700;margin-top:4px;">${formatViews(totalViews)}</div>
             </div>
             <div class="surface-card">
-              <div style="font-size:0.8rem;color:var(--text-muted);">Total Reactions</div>
-              <div class="mono" style="font-size:1.65rem;font-weight:700;margin-top:4px;">${formatViews(totalLikes)}</div>
-            </div>
-            <div class="surface-card">
               <div style="font-size:0.8rem;color:var(--text-muted);">Your Published Videos</div>
               <div class="mono" style="font-size:1.65rem;font-weight:700;margin-top:4px;">${myVideos.length}</div>
             </div>
             <div class="surface-card">
-              <div style="font-size:0.8rem;color:var(--text-muted);">Joined Creator Missions</div>
-              <div class="mono" style="font-size:1.65rem;font-weight:700;margin-top:4px;">${store.state.missions.joinedMissionIds.length}</div>
+              <div style="font-size:0.8rem;color:var(--text-muted);">Videos With Checkpoints</div>
+              <div class="mono" style="font-size:1.65rem;font-weight:700;margin-top:4px;">${quizCount} / ${allVideos.length}</div>
+            </div>
+            <div class="surface-card">
+              <div style="font-size:0.8rem;color:var(--text-muted);">Study Notes &amp; Bookmarks</div>
+              <div class="mono" style="font-size:1.65rem;font-weight:700;margin-top:4px;">${studySignalsCount}</div>
             </div>
           </div>
 
@@ -81,7 +179,7 @@ export function renderStudioView(container, navigate, queryParams = {}) {
             <!-- Audience Overview Bar Chart -->
             <div class="surface-card">
               <h2 style="font-size:1.1rem;margin-bottom:4px;">7-Day Audience Attention (Sample)</h2>
-              <p style="font-size:0.84rem;color:var(--text-secondary);margin-bottom:18px;">Average completion rate across learning and discovery viewers.</p>
+              <p style="font-size:0.84rem;color:var(--text-secondary);margin-bottom:18px;">Average completion rate across learning and discovery viewers (${formatViews(totalLikes)} total reactions).</p>
               <svg viewBox="0 0 420 150" style="width:100%;height:auto;display:block;" aria-label="Sample 7-day views bar chart">
                 ${[
                   ['Mon', 58], ['Tue', 72], ['Wed', 64], ['Thu', 88], ['Fri', 94], ['Sat', 110], ['Sun', 102]
@@ -151,10 +249,10 @@ export function renderStudioView(container, navigate, queryParams = {}) {
         ` : ''}
 
         ${studioTab === 'upload' ? `
-          <section class="surface-card" style="max-width:720px;">
+          <section class="surface-card" style="max-width:760px;">
             <h2 style="font-size:1.25rem;margin-bottom:6px;">Publish a New Video</h2>
             <p style="font-size:0.88rem;color:var(--text-secondary);margin-bottom:20px;">
-              Attach an optional local MP4/WebM video file or use ИСИTube's interactive chapter stage to publish immediately to the Home feed.
+              Attach an optional local MP4/WebM video file or use ИСИTube's interactive chapter stage, and optionally attach a checkpoint quiz.
             </p>
             <form id="studio-upload-form">
               <div class="form-field">
@@ -181,11 +279,12 @@ export function renderStudioView(container, navigate, queryParams = {}) {
               <div class="split-2col">
                 <div class="form-field">
                   <label class="form-label" for="up-dur">Duration (seconds)</label>
-                  <input id="up-dur" class="input mono" type="number" min="30" max="3600" value="240" required />
+                  <input id="up-dur" class="input mono" type="number" min="1" max="7200" value="240" required />
                 </div>
                 <div class="form-field">
                   <label class="form-label" for="up-file">Optional Video File (.mp4 / .webm)</label>
                   <input id="up-file" class="input" type="file" accept="video/mp4,video/webm,video/*" />
+                  <div id="up-file-meta" style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;"></div>
                 </div>
               </div>
               <div class="form-field">
@@ -198,6 +297,7 @@ export function renderStudioView(container, navigate, queryParams = {}) {
 1:15 Core Architecture
 2:40 Live Demonstration</textarea>
               </div>
+              ${renderQuizEditorFields('up', null)}
               <button type="submit" class="btn btn-primary" id="up-submit-btn">Publish Video</button>
             </form>
           </section>
@@ -210,6 +310,7 @@ export function renderStudioView(container, navigate, queryParams = {}) {
                 <tr>
                   <th>Title</th>
                   <th>Category</th>
+                  <th>Learning</th>
                   <th class="num">Views</th>
                   <th style="text-align:right;">Actions</th>
                 </tr>
@@ -219,6 +320,9 @@ export function renderStudioView(container, navigate, queryParams = {}) {
                   <tr>
                     <td style="font-weight:600;">${escapeHtml(v.title)}</td>
                     <td style="color:var(--text-secondary);">${escapeHtml(v.category)}</td>
+                    <td style="font-size:0.8rem;color:${v.quiz ? 'var(--status-success)' : 'var(--text-muted)'};">
+                      ${v.chapters?.length || 0} chapters &middot; ${v.quiz ? 'Quiz ready' : 'No quiz'}
+                    </td>
                     <td class="num">${formatViews(v.views)}</td>
                     <td style="text-align:right;white-space:nowrap;">
                       <button type="button" class="btn btn-ghost btn-sm" data-action="watch" data-id="${escapeHtml(v.id)}">Watch</button>
@@ -293,21 +397,56 @@ export function renderStudioView(container, navigate, queryParams = {}) {
 
   container.querySelector('#studio-goto-missions')?.addEventListener('click', () => navigate('missions'));
 
+  // Toggle optional checkpoint quiz fields on upload form
+  const upQuizToggle = container.querySelector('#up-quiz-enabled');
+  const upQuizFields = container.querySelector('#up-quiz-fields');
+  upQuizToggle?.addEventListener('change', () => {
+    if (upQuizFields) upQuizFields.hidden = !upQuizToggle.checked;
+  });
+
+  // Auto-detect video duration from uploaded MP4/WebM metadata
+  container.querySelector('#up-file')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    const metaEl = container.querySelector('#up-file-meta');
+    const durInput = container.querySelector('#up-dur');
+    if (!file) {
+      if (metaEl) metaEl.textContent = '';
+      return;
+    }
+    const probeUrl = URL.createObjectURL(file);
+    const probe = document.createElement('video');
+    probe.preload = 'metadata';
+    probe.src = probeUrl;
+    probe.onloadedmetadata = () => {
+      const detected = Math.max(1, Math.round(probe.duration || 0));
+      if (detected && durInput) {
+        durInput.value = String(detected);
+      }
+      if (metaEl && detected) {
+        metaEl.textContent = `Detected video length: ${formatDuration(detected)} (${detected}s)`;
+      }
+      URL.revokeObjectURL(probeUrl);
+    };
+    probe.onerror = () => {
+      URL.revokeObjectURL(probeUrl);
+    };
+  });
+
   container.querySelector('#studio-upload-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const { quiz, error } = readQuizFields(container, 'up');
+    if (error) {
+      showToast(error);
+      return;
+    }
+
     const submitBtn = container.querySelector('#up-submit-btn');
     if (submitBtn) submitBtn.disabled = true;
 
     try {
       const fileInput = container.querySelector('#up-file');
       const file = fileInput?.files?.[0] || null;
-
-      const rawChapters = container.querySelector('#up-chap').value.split('\n').filter(Boolean);
-      const chapters = rawChapters.map((line) => {
-        const m = line.trim().match(/^(\d+):(\d{2})\s+(.+)$/);
-        if (!m) return { time: 0, title: line.trim() };
-        return { time: Number(m[1]) * 60 + Number(m[2]), title: m[3].trim() };
-      });
+      const chapters = parseChaptersText(container.querySelector('#up-chap').value);
 
       const created = await store.uploadVideo({
         title: container.querySelector('#up-title').value,
@@ -316,7 +455,8 @@ export function renderStudioView(container, navigate, queryParams = {}) {
         durationSec: Number(container.querySelector('#up-dur').value),
         description: container.querySelector('#up-desc').value,
         videoFile: file,
-        chapters
+        chapters,
+        quiz
       });
       showToast('Video published to ИСИTube!');
       navigate(`watch/${created.id}`);
@@ -331,7 +471,7 @@ export function renderStudioView(container, navigate, queryParams = {}) {
       const vid = store.getVideoById(btn.dataset.editVid);
       if (!vid) return;
       openModal({
-        title: 'Edit Video Details',
+        title: 'Edit Video & Learning Checkpoint',
         bodyHtml: `
           <form id="edit-vid-form">
             <div class="form-field">
@@ -344,19 +484,43 @@ export function renderStudioView(container, navigate, queryParams = {}) {
                 ${CATEGORIES.filter((c) => c !== 'All').map((c) => `<option value="${escapeHtml(c)}" ${c === vid.category ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
               </select>
             </div>
+            <div class="form-field">
+              <label class="form-label" for="ev-desc">Description</label>
+              <textarea id="ev-desc" class="textarea" rows="2">${escapeHtml(vid.description || '')}</textarea>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="ev-chap">Chapters (one per line, e.g. 0:00 Intro)</label>
+              <textarea id="ev-chap" class="textarea mono" rows="3">${escapeHtml(formatChaptersText(vid.chapters))}</textarea>
+            </div>
+            ${renderQuizEditorFields('ev', vid.quiz || null)}
             <div class="modal-footer">
               <button type="button" class="btn btn-ghost" id="ev-cancel">Cancel</button>
-              <button type="submit" class="btn btn-primary">Save Changes</button>
+              <button type="submit" class="btn btn-primary" id="ev-save-btn">Save Changes</button>
             </div>
           </form>
         `,
         onMount: (dialog, close) => {
+          const evQuizToggle = dialog.querySelector('#ev-quiz-enabled');
+          const evQuizFields = dialog.querySelector('#ev-quiz-fields');
+          evQuizToggle?.addEventListener('change', () => {
+            if (evQuizFields) evQuizFields.hidden = !evQuizToggle.checked;
+          });
+
           dialog.querySelector('#ev-cancel')?.addEventListener('click', close);
           dialog.querySelector('#edit-vid-form')?.addEventListener('submit', (e) => {
             e.preventDefault();
+            const { quiz, error } = readQuizFields(dialog, 'ev');
+            if (error) {
+              showToast(error);
+              return;
+            }
+            const parsedChapters = parseChaptersText(dialog.querySelector('#ev-chap').value);
             store.updateVideo(vid.id, {
               title: dialog.querySelector('#ev-title').value.trim(),
-              category: dialog.querySelector('#ev-cat').value
+              category: dialog.querySelector('#ev-cat').value,
+              description: dialog.querySelector('#ev-desc').value.trim(),
+              chapters: parsedChapters.length ? parsedChapters : [{ time: 0, title: 'Introduction' }],
+              quiz
             });
             showToast('Video updated');
             close();

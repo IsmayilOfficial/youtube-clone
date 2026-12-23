@@ -392,6 +392,7 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
   }
 
   function renderParticipants(participants) {
+    const selfIsHost = isSelfHost();
     partCountEl.textContent = `${participants.length} online`;
     partListEl.innerHTML = participants.length
       ? participants.map((p) => {
@@ -401,12 +402,27 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
           if (isMe) tags.push('You');
           return `
             <div style="padding:6px 10px;border-radius:var(--radius-sm);background:var(--bg-elevated);display:flex;justify-content:space-between;align-items:center;gap:8px;">
-              <span>${escapeHtml(p.name)}</span>
-              <span style="font-size:0.75rem;color:${isParticipantHost ? 'var(--accent-blue)' : 'var(--text-muted)'};font-weight:${isParticipantHost ? '700' : '500'};">${escapeHtml(tags.join(' · '))}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.name)}</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                <span style="font-size:0.75rem;color:${isParticipantHost ? 'var(--accent-blue)' : 'var(--text-muted)'};font-weight:${isParticipantHost ? '700' : '500'};">${escapeHtml(tags.join(' · '))}</span>
+                ${selfIsHost && !isParticipantHost && !isMe ? `
+                  <button type="button" class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:0.74rem;" data-transfer-host="${escapeHtml(p.id)}">Make Host</button>
+                ` : ''}
+              </div>
             </div>
           `;
         }).join('')
       : `<span style="color:var(--text-muted);">Waiting for participants...</span>`;
+
+    partListEl.querySelectorAll('[data-transfer-host]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!isSelfHost() || activeSocket?.readyState !== WebSocket.OPEN) return;
+        activeSocket.send(JSON.stringify({
+          type: 'room:transfer_host',
+          payload: { targetId: btn.dataset.transferHost }
+        }));
+      });
+    });
   }
 
   function appendChatMessage(msg) {
@@ -530,12 +546,15 @@ function renderRoomWorkspace(container, navigate, roomCode, fallbackVideoId, nic
         }
         renderParticipants(payload.participants || []);
         updateHostControlsUi();
-        if (!wasHost && isSelfHost()) {
-          showToast('Previous host left — you are now the room host');
-        }
         const sysList = Array.isArray(payload.systemMessages)
           ? payload.systemMessages
           : (payload.systemMessage ? [payload.systemMessage] : []);
+        const wasManualTransfer = sysList.some((m) => String(m?.text || '').includes('transferred host controls'));
+        if (!wasHost && isSelfHost()) {
+          showToast(wasManualTransfer ? 'Host controls were transferred to you' : 'Previous host left — you are now the room host');
+        } else if (wasHost && !isSelfHost()) {
+          showToast(`Transferred host controls to ${payload.hostName || 'viewer'}`);
+        }
         sysList.forEach(appendChatMessage);
       } else if (type === 'player:sync') {
         if (currentRoomState && payload.playbackRate !== undefined) {

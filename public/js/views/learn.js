@@ -2,10 +2,68 @@ import { store } from '../store.js';
 import {
   escapeHtml,
   formatDuration,
-  renderThumbnailMarkup,
   renderVideoCard,
   showToast
 } from '../components.js';
+
+let learnSearchQuery = '';
+
+function renderSearchResultRow(item, badgeLabel, badgeColor) {
+  return `
+    <div style="padding:12px 14px;border-radius:var(--radius-sm);background:var(--bg-elevated);border:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+      <div style="min-width:0;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+          <span class="mono" style="font-size:0.72rem;font-weight:700;color:${badgeColor};text-transform:uppercase;">${escapeHtml(badgeLabel)}</span>
+          <span style="font-size:0.8rem;color:var(--text-muted);">&middot; ${escapeHtml(item.videoTitle)}</span>
+        </div>
+        <div style="font-weight:600;font-size:0.9rem;color:var(--text-primary);">${escapeHtml(item.title)}</div>
+        ${item.snippet && item.kind === 'bookmark'
+          ? `<p style="font-size:0.82rem;color:var(--text-secondary);margin-top:4px;">${escapeHtml(item.snippet)}</p>`
+          : ''}
+      </div>
+      <button type="button" class="text-link-btn mono" style="flex-shrink:0;" data-jump-note="${escapeHtml(item.videoId)}" data-time="${item.timeSec}">
+        Play @ ${formatDuration(item.timeSec)}
+      </button>
+    </div>
+  `;
+}
+
+function renderStudySearchResultsHtml(query, totalStats) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) {
+    return `
+      <div style="font-size:0.84rem;color:var(--text-muted);">
+        Indexed across your library:
+        <span class="mono">${totalStats.notes}</span> study notes &middot;
+        <span class="mono">${totalStats.bookmarks}</span> timestamp bookmarks &middot;
+        <span class="mono">${totalStats.chapters}</span> video chapters.
+      </div>
+    `;
+  }
+
+  const hits = store.searchStudyIndex(trimmed);
+  const totalHits = hits.notes.length + hits.bookmarks.length + hits.chapters.length;
+  if (!totalHits) {
+    return `
+      <div class="empty-state" style="padding:24px;">
+        <h3>No matching study moments</h3>
+        <p>No notes, timestamp bookmarks, or chapters matched "${escapeHtml(trimmed)}".</p>
+      </div>
+    `;
+  }
+
+  return `
+    <div style="font-size:0.82rem;color:var(--text-secondary);margin-bottom:12px;">
+      Found <span class="mono">${totalHits}</span> matching study ${totalHits === 1 ? 'moment' : 'moments'}
+      (${hits.notes.length} notes, ${hits.bookmarks.length} bookmarks, ${hits.chapters.length} chapters)
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;">
+      ${hits.notes.map((item) => renderSearchResultRow(item, 'Study Note', 'var(--accent-blue)')).join('')}
+      ${hits.bookmarks.map((item) => renderSearchResultRow(item, 'Bookmark', 'var(--accent-violet)')).join('')}
+      ${hits.chapters.map((item) => renderSearchResultRow(item, 'Chapter', 'var(--status-success)')).join('')}
+    </div>
+  `;
+}
 
 export function renderLearnView(container, navigate) {
   const paths = store.getLearningPaths();
@@ -22,13 +80,21 @@ export function renderLearnView(container, navigate) {
     .map((n) => ({ ...n, video: store.getVideoById(n.videoId) }))
     .filter((n) => Boolean(n.video));
 
+  const allVideos = store.getAllVideos();
+  const totalChapters = allVideos.reduce((acc, v) => acc + (v.chapters?.length || 0), 0);
+  const totalStats = {
+    notes: notes.length,
+    bookmarks: (store.state.videoBookmarks || []).length,
+    chapters: totalChapters
+  };
+
   container.innerHTML = `
     <div class="container-wide">
       <div class="section-header" style="margin-bottom:24px;">
         <div>
           <div style="font-size:0.82rem;color:var(--accent-blue);font-weight:600;margin-bottom:4px;">Structured Knowledge Journeys</div>
           <h1 style="font-size:1.85rem;">ИСИTube Learn</h1>
-          <p class="section-subtitle">Follow curated video paths, capture timestamped notes, and verify mastery with mini-quizzes.</p>
+          <p class="section-subtitle">Follow curated video paths, search across notes, chapters, and bookmarks, and verify mastery with mini-quizzes.</p>
         </div>
         <div class="surface-card" style="padding:14px 20px;display:flex;gap:24px;align-items:center;">
           <div>
@@ -42,6 +108,30 @@ export function renderLearnView(container, navigate) {
           </div>
         </div>
       </div>
+
+      <!-- Study Index Search -->
+      <section class="surface-card" style="margin-bottom:28px;" aria-label="Search study notes, bookmarks, and chapters">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+          <div>
+            <h2 style="font-size:1.1rem;">Search Study Moments</h2>
+            <p style="font-size:0.84rem;color:var(--text-secondary);">Jump directly to any matching study note, timestamp bookmark, or video chapter.</p>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;margin-bottom:14px;">
+          <input
+            id="learn-study-search"
+            class="input"
+            type="search"
+            value="${escapeHtml(learnSearchQuery)}"
+            placeholder="Search inside study notes, timestamp bookmarks, and chapters..."
+            aria-label="Search study notes, bookmarks, and chapters"
+          />
+          <button type="button" class="btn btn-secondary btn-sm" id="learn-study-clear" ${learnSearchQuery ? '' : 'hidden'}>Clear</button>
+        </div>
+        <div id="learn-search-results">
+          ${renderStudySearchResultsHtml(learnSearchQuery, totalStats)}
+        </div>
+      </section>
 
       <!-- Path Selector Tabs -->
       <div class="filter-bar" role="tablist" aria-label="Learning Paths">
@@ -175,7 +265,7 @@ export function renderLearnView(container, navigate) {
       <section class="section-block">
         <div class="section-header">
           <div>
-            <h2 class="section-title">Bookmarked Moments & Study Videos</h2>
+            <h2 class="section-title">Bookmarked Moments &amp; Study Videos</h2>
             <p class="section-subtitle tabular-nums">
               ${(store.state.videoBookmarks || []).length} timestamp bookmarks &middot; ${bookmarkedVideos.length} pinned videos
             </p>
@@ -212,6 +302,42 @@ export function renderLearnView(container, navigate) {
     </div>
   `;
 
+  function wireJumpButtons(scope) {
+    scope.querySelectorAll('[data-jump-note]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        navigate(`watch/${btn.dataset.jumpNote}`, { t: btn.dataset.time });
+      });
+    });
+  }
+
+  const studyInput = container.querySelector('#learn-study-search');
+  const studyClearBtn = container.querySelector('#learn-study-clear');
+  const studyResultsEl = container.querySelector('#learn-search-results');
+
+  function updateStudyResults() {
+    if (studyClearBtn) studyClearBtn.hidden = !learnSearchQuery.trim();
+    if (studyResultsEl) {
+      studyResultsEl.innerHTML = renderStudySearchResultsHtml(learnSearchQuery, totalStats);
+      wireJumpButtons(studyResultsEl);
+    }
+  }
+
+  studyInput?.addEventListener('input', () => {
+    learnSearchQuery = studyInput.value;
+    updateStudyResults();
+  });
+
+  studyClearBtn?.addEventListener('click', () => {
+    learnSearchQuery = '';
+    if (studyInput) {
+      studyInput.value = '';
+      studyInput.focus();
+    }
+    updateStudyResults();
+  });
+
+  wireJumpButtons(container);
+
   container.querySelectorAll('[data-select-path]').forEach((btn) => {
     btn.addEventListener('click', () => {
       store.setActivePath(btn.dataset.selectPath);
@@ -244,12 +370,6 @@ export function renderLearnView(container, navigate) {
       store.saveQuizResult(vidId, optIdx, correct);
       showToast(correct ? 'Checkpoint passed!' : 'Incorrect option — check explanation');
       renderLearnView(container, navigate);
-    });
-  });
-
-  container.querySelectorAll('[data-jump-note]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      navigate(`watch/${btn.dataset.jumpNote}`, { t: btn.dataset.time });
     });
   });
 

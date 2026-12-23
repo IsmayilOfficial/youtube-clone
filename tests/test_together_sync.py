@@ -56,6 +56,7 @@ def test_two_user_room_sync_host_permissions_and_host_transfer(browser, live_ser
         expect(page_viewer.locator("#p-back-btn")).to_be_disabled()
         expect(page_viewer.locator("#p-fwd-btn")).to_be_disabled()
         expect(page_viewer.locator("#player-scrubber")).to_be_disabled()
+        expect(page_viewer.locator("#player-chapter-markers .player-chapter-marker").first).to_be_disabled()
         expect(page_viewer.locator("#p-speed-btn")).to_be_disabled()
         expect(page_viewer.locator("#room-video-select")).to_be_disabled()
         expect(page_viewer.locator("#room-switch-vid-btn")).to_be_disabled()
@@ -125,7 +126,20 @@ def test_two_user_room_sync_host_permissions_and_host_transfer(browser, live_ser
         page_viewer.locator('#room-chat-form button[type="submit"]').click()
         expect(page_host.locator("#room-chat-log")).to_contain_text("Hello from Bob")
 
-        # 6. Host leaves -> Viewer is promoted to Host and controls unlock
+        # 6. Host manually transfers host role to Viewer -> roles swap cleanly
+        page_host.locator("[data-transfer-host]").click()
+        expect(page_viewer.locator("#room-role-badge")).to_contain_text("Role: Host")
+        expect(page_host.locator("#room-role-badge")).to_contain_text("Role: Viewer")
+        expect(page_host.locator("#p-play-btn")).to_be_disabled()
+        expect(page_viewer.locator("#p-play-btn")).to_be_enabled()
+        expect(page_viewer.locator("#room-queue-add-btn")).to_be_enabled()
+
+        # Transfer host back to Alice so we also verify disconnect fallback
+        page_viewer.locator("[data-transfer-host]").click()
+        expect(page_host.locator("#room-role-badge")).to_contain_text("Role: Host")
+        expect(page_viewer.locator("#room-role-badge")).to_contain_text("Role: Viewer")
+
+        # 7. Host leaves -> Viewer is promoted to Host and controls unlock
         page_host.close()
         expect(page_viewer.locator("#room-role-badge")).to_contain_text("Role: Host")
         expect(page_viewer.locator("#room-chat-log")).to_contain_text("Bob is now the host.")

@@ -506,6 +506,50 @@ wss.on('connection', (ws) => {
       });
     }
 
+    if (type === 'room:transfer_host' && ws.roomCode && rooms.has(ws.roomCode)) {
+      const room = rooms.get(ws.roomCode);
+      if (room.hostId !== ws.participantId) {
+        ws.send(JSON.stringify({
+          type: 'room:error',
+          payload: { code: 'HOST_ONLY', message: 'Only the room host can transfer the host role.' }
+        }));
+        return;
+      }
+
+      const targetId = String(payload?.targetId || '').trim();
+      const targetParticipant = targetId ? room.participants.get(targetId) : null;
+      if (!targetParticipant || targetId === ws.participantId) {
+        ws.send(JSON.stringify({
+          type: 'room:error',
+          payload: { code: 'INVALID_TARGET', message: 'Selected participant is not available in the room.' }
+        }));
+        return;
+      }
+
+      room.hostId = targetParticipant.id;
+      room.hostName = targetParticipant.name;
+
+      const transferMsg = {
+        id: `transfer-${Date.now()}-${targetParticipant.id}`,
+        author: 'System',
+        text: `${ws.userName} transferred host controls to ${targetParticipant.name}.`,
+        timestamp: Date.now(),
+        isSystem: true
+      };
+      pushRoomMessage(room, transferMsg);
+
+      broadcastToRoom(ws.roomCode, {
+        type: 'room:presence',
+        payload: {
+          hostId: room.hostId,
+          hostName: room.hostName,
+          participants: Array.from(room.participants.values()),
+          systemMessage: transferMsg,
+          systemMessages: [transferMsg]
+        }
+      });
+    }
+
     if (type === 'chat:message' && ws.roomCode && rooms.has(ws.roomCode)) {
       const room = rooms.get(ws.roomCode);
       const text = String(payload?.text || '').trim().slice(0, 400);

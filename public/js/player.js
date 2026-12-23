@@ -69,8 +69,10 @@ export function createVideoPlayer(container, {
         <div id="player-stage-overlay"></div>
       </div>
       <div class="player-controls">
-        <div class="player-scrubber-wrap">
+        <div class="player-scrubber-wrap" id="player-scrubber-wrap">
+          <div id="player-scrubber-tooltip" class="player-scrubber-tooltip" hidden></div>
           <input id="player-scrubber" class="player-scrubber" type="range" min="0" max="${totalDuration}" step="0.5" value="${currentTime}" aria-label="Seek video timeline" />
+          <div id="player-chapter-markers" class="player-chapter-markers" aria-label="Video chapters"></div>
           <div id="player-bookmark-pins" class="player-bookmark-pins" aria-label="Video timestamp bookmarks"></div>
         </div>
         <div class="player-bar-row">
@@ -136,6 +138,9 @@ export function createVideoPlayer(container, {
   const speedBtn = container.querySelector('#p-speed-btn');
   const speedMenu = container.querySelector('#p-speed-menu');
   const speedOptions = Array.from(container.querySelectorAll('[data-speed-rate]'));
+  const scrubberWrap = container.querySelector('#player-scrubber-wrap');
+  const scrubberTooltip = container.querySelector('#player-scrubber-tooltip');
+  const chapterMarkersContainer = container.querySelector('#player-chapter-markers');
   const pinsContainer = container.querySelector('#player-bookmark-pins');
   const bookmarkBtn = container.querySelector('#p-bookmark-btn');
   const focusBtn = container.querySelector('#p-focus-btn');
@@ -143,6 +148,7 @@ export function createVideoPlayer(container, {
   const fsBtn = container.querySelector('#p-fs-btn');
 
   let activeBookmarks = Array.isArray(bookmarks) ? bookmarks : [];
+  let chapterMarkerEls = [];
 
   function closeSpeedMenu() {
     if (!speedMenu || !speedBtn) return;
@@ -156,12 +162,85 @@ export function createVideoPlayer(container, {
     if (fwdBtn) fwdBtn.disabled = !playbackControlsEnabled;
     if (scrubber) scrubber.disabled = !playbackControlsEnabled;
     if (speedBtn) speedBtn.disabled = !playbackControlsEnabled;
+    chapterMarkerEls.forEach((btn) => {
+      btn.disabled = !playbackControlsEnabled;
+    });
     if (!playbackControlsEnabled) closeSpeedMenu();
     if (centerBtn) {
       centerBtn.disabled = !playbackControlsEnabled;
       centerBtn.classList.toggle('is-locked', !playbackControlsEnabled);
     }
     frame.classList.toggle('controls-locked', !playbackControlsEnabled);
+  }
+
+  function getSortedChapters() {
+    return (currentVideo?.chapters || [])
+      .filter((c) => c && Number.isFinite(Number(c.time)))
+      .map((c) => ({ time: Math.max(0, Number(c.time) || 0), title: String(c.title || '').trim() || 'Chapter' }))
+      .sort((a, b) => a.time - b.time);
+  }
+
+  function showScrubberTooltip(pct, timeSec, labelText) {
+    if (!scrubberTooltip) return;
+    const clampedPct = Math.max(10, Math.min(90, pct));
+    scrubberTooltip.style.left = `${clampedPct}%`;
+    scrubberTooltip.textContent = labelText
+      ? `${formatDuration(timeSec)} · ${labelText}`
+      : formatDuration(timeSec);
+    scrubberTooltip.hidden = false;
+  }
+
+  function hideScrubberTooltip() {
+    if (scrubberTooltip) scrubberTooltip.hidden = true;
+  }
+
+  function updateActiveChapterMarker() {
+    if (!chapterMarkerEls.length) return;
+    const active = getActiveChapter(currentTime);
+    chapterMarkerEls.forEach((btn) => {
+      const chapTime = Number(btn.dataset.chapterTime);
+      btn.classList.toggle('is-active', active && chapTime === Number(active.time));
+    });
+  }
+
+  function renderChapterMarkers() {
+    if (!chapterMarkersContainer) return;
+    const dur = Math.max(1, totalDuration || 1);
+    const chapters = getSortedChapters();
+    chapterMarkersContainer.innerHTML = '';
+    chapterMarkerEls = [];
+
+    chapters.forEach((chap) => {
+      const pct = Math.max(0, Math.min(100, (chap.time / dur) * 100));
+      const marker = document.createElement('button');
+      marker.type = 'button';
+      marker.className = 'player-chapter-marker';
+      marker.style.left = `${pct}%`;
+      marker.dataset.chapterTime = String(chap.time);
+      marker.dataset.chapterTitle = chap.title;
+      marker.disabled = !playbackControlsEnabled;
+      marker.title = `${formatDuration(chap.time)} · ${chap.title}`;
+      marker.setAttribute('aria-label', `Jump to chapter at ${formatDuration(chap.time)}: ${chap.title}`);
+
+      marker.addEventListener('mouseenter', () => {
+        showScrubberTooltip(pct, chap.time, chap.title);
+      });
+      marker.addEventListener('focus', () => {
+        showScrubberTooltip(pct, chap.time, chap.title);
+      });
+      marker.addEventListener('mouseleave', hideScrubberTooltip);
+      marker.addEventListener('blur', hideScrubberTooltip);
+      marker.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!playbackControlsEnabled) return;
+        seek(chap.time, 'local');
+        setPlaying(true, 'local');
+      });
+
+      chapterMarkersContainer.appendChild(marker);
+      chapterMarkerEls.push(marker);
+    });
+    updateActiveChapterMarker();
   }
 
   function renderBookmarkPins() {
@@ -177,6 +256,14 @@ export function createVideoPlayer(container, {
       const summary = bm.label || bm.note || 'Bookmark';
       pin.title = `${formatDuration(bm.timeSec)} · ${summary}`;
       pin.setAttribute('aria-label', `Jump to bookmark at ${formatDuration(bm.timeSec)}: ${summary}`);
+      pin.addEventListener('mouseenter', () => {
+        showScrubberTooltip(pct, bm.timeSec, `Bookmark: ${summary}`);
+      });
+      pin.addEventListener('focus', () => {
+        showScrubberTooltip(pct, bm.timeSec, `Bookmark: ${summary}`);
+      });
+      pin.addEventListener('mouseleave', hideScrubberTooltip);
+      pin.addEventListener('blur', hideScrubberTooltip);
       pin.addEventListener('click', (e) => {
         e.stopPropagation();
         if (!playbackControlsEnabled) return;
@@ -187,6 +274,7 @@ export function createVideoPlayer(container, {
     });
   }
 
+  renderChapterMarkers();
   renderBookmarkPins();
   applyControlsEnabled();
 
@@ -351,9 +439,12 @@ export function createVideoPlayer(container, {
 
   function syncUi() {
     scrubber.value = String(currentTime);
+    const scrubPct = Math.max(0, Math.min(100, (currentTime / Math.max(1, totalDuration)) * 100));
+    scrubber.style.setProperty('--scrub-pct', `${scrubPct}%`);
     timeLabel.textContent = `${formatDuration(currentTime)} / ${formatDuration(totalDuration)}`;
     playBtn.textContent = playing ? 'Pause' : 'Play';
     centerBtn.classList.toggle('is-playing', playing);
+    updateActiveChapterMarker();
 
     const effectiveMuted = muted || volume === 0;
     const effectiveVolume = effectiveMuted ? 0 : volume;
@@ -413,6 +504,7 @@ export function createVideoPlayer(container, {
       if (Number.isFinite(nativeEl.duration) && nativeEl.duration > 0) {
         totalDuration = nativeEl.duration;
         scrubber.max = String(totalDuration);
+        renderChapterMarkers();
         renderBookmarkPins();
       }
       const target = Math.max(0, Math.min(Number(initialTime) || 0, Math.max(0, totalDuration - 0.25)));
@@ -572,6 +664,18 @@ export function createVideoPlayer(container, {
     if (!playbackControlsEnabled) return;
     seek(Number(e.target.value), 'local');
   });
+
+  scrubberWrap?.addEventListener('mousemove', (e) => {
+    if (e.target.closest?.('.player-chapter-marker, .player-bookmark-pin')) return;
+    const rect = scrubberWrap.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const hoverTime = ratio * totalDuration;
+    const chap = getActiveChapter(hoverTime);
+    showScrubberTooltip(ratio * 100, hoverTime, chap?.title || '');
+  });
+
+  scrubberWrap?.addEventListener('mouseleave', hideScrubberTooltip);
 
   function setPlaybackRate(nextRate, source = 'local') {
     const parsed = Number(nextRate);

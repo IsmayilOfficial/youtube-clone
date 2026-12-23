@@ -23,3 +23,26 @@ def test_search_suggestions_submit_and_clear(page, live_server):
     page.locator("#home-clear-search").click()
     expect(page.locator(".hero-headline")).to_be_visible()
     expect(page.locator(".video-grid").first).to_contain_text("HTML Fundamentals: Semantic Document Architecture")
+
+
+def test_learn_search_across_notes_bookmarks_and_chapters(page, live_server):
+    page.goto(f"{live_server}/#/learn")
+    study_search = page.locator("#learn-study-search")
+    expect(study_search).to_be_visible()
+
+    # Match existing study note
+    study_search.fill("landmark")
+    results = page.locator("#learn-search-results")
+    expect(results).to_contain_text("Study Note")
+
+    # Match existing timestamp bookmark
+    study_search.fill("Resonant Filter")
+    expect(results).to_contain_text("Bookmark")
+
+    # Match video chapter and jump directly to timestamp
+    study_search.fill("Lagrange")
+    expect(results).to_contain_text("Chapter")
+    results.locator("[data-jump-note]").first.click()
+    page.wait_for_url("**/#/watch/*")
+    assert "t=" in page.url
+

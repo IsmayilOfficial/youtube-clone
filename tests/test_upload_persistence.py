@@ -64,3 +64,26 @@ def test_uploaded_video_persists_in_indexeddb_after_reload_and_deletes(page, liv
         video_id,
     )
     assert idb_has_record is False, "IndexedDB record should be deleted when video is deleted"
+
+
+def test_studio_upload_with_custom_checkpoint_quiz(page, live_server):
+    page.goto(f"{live_server}/#/studio?tab=upload")
+    expect(page.locator("#studio-upload-form")).to_be_visible()
+
+    page.locator("#up-title").fill("Quiz Enabled Architecture Talk")
+    page.locator("#up-dur").fill("120")
+    page.locator("#up-desc").fill("Testing custom checkpoint quiz authoring.")
+    page.locator("#up-quiz-enabled").check()
+    page.locator("#up-quiz-question").fill("What stores uploaded video blobs across reloads?")
+    page.locator("#up-quiz-opt-0").fill("Session cookies")
+    page.locator("#up-quiz-opt-1").fill("IndexedDB")
+    page.locator("#up-quiz-correct").select_option("1")
+    page.locator("#up-quiz-explanation").fill("IndexedDB persists binary File blobs reliably.")
+    page.locator("#up-submit-btn").click()
+
+    page.wait_for_url("**/#/watch/vid-user-*")
+    expect(page.locator("text=Mini-Quiz Check")).to_be_visible()
+    expect(page.locator("text=What stores uploaded video blobs across reloads?")).to_be_visible()
+    page.locator('[data-quiz-opt="1"]').click()
+    expect(page.locator("text=Correct — IndexedDB persists binary File blobs reliably.")).to_be_visible()
+

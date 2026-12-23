@@ -2,6 +2,7 @@ import { HERO_STAGE_IMAGE, CATEGORIES, CREATORS } from '../data.js';
 import { store } from '../store.js';
 import {
   escapeHtml,
+  formatDuration,
   formatViews,
   renderAvatarMarkup,
   renderVideoCard,
@@ -13,7 +14,11 @@ export function renderHomeView(container, navigate) {
   const { activeCategory, searchQuery } = store.state.ui;
   const query = (searchQuery || '').trim().toLowerCase();
 
-  // Filter videos by search & category
+  const studyHits = query
+    ? store.searchStudyIndex(query)
+    : { notes: [], bookmarks: [], chapters: [], matchedVideoIds: new Set() };
+
+  // Filter videos by search, category, and matching study notes/bookmarks/chapters
   const filteredVideos = allVideos.filter((v) => {
     const matchesCat = activeCategory === 'All' || v.category === activeCategory;
     if (!matchesCat) return false;
@@ -24,7 +29,8 @@ export function renderHomeView(container, navigate) {
       v.description.toLowerCase().includes(query) ||
       v.category.toLowerCase().includes(query) ||
       creatorName.includes(query) ||
-      (v.tags || []).some((t) => t.toLowerCase().includes(query))
+      (v.tags || []).some((t) => t.toLowerCase().includes(query)) ||
+      studyHits.matchedVideoIds.has(v.id)
     );
   });
 
@@ -68,6 +74,34 @@ export function renderHomeView(container, navigate) {
                 <button type="button" class="btn btn-primary" id="home-empty-reset">Reset Filters</button>
               </div>`
           }
+          ${(studyHits.notes.length || studyHits.bookmarks.length || studyHits.chapters.length) ? `
+            <div class="surface-card" id="home-study-matches" style="margin-top:24px;">
+              <h2 style="font-size:1.05rem;margin-bottom:4px;">Matching Notes, Bookmarks &amp; Chapters</h2>
+              <p style="font-size:0.84rem;color:var(--text-secondary);margin-bottom:14px;">
+                Jump straight to the matching moment inside a video.
+              </p>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                ${[
+                  ...studyHits.notes.map((m) => ({ ...m, tag: 'Note', color: 'var(--accent-blue)' })),
+                  ...studyHits.bookmarks.map((m) => ({ ...m, tag: 'Bookmark', color: 'var(--accent-violet)' })),
+                  ...studyHits.chapters.map((m) => ({ ...m, tag: 'Chapter', color: 'var(--status-success)' }))
+                ].slice(0, 12).map((m) => `
+                  <div style="padding:10px 12px;border-radius:var(--radius-sm);background:var(--bg-elevated);border:1px solid var(--border-subtle);display:flex;justify-content:space-between;align-items:center;gap:12px;">
+                    <div style="min-width:0;">
+                      <div style="font-size:0.78rem;color:var(--text-muted);">
+                        <span class="mono" style="color:${m.color};font-weight:700;text-transform:uppercase;">${escapeHtml(m.tag)}</span>
+                        &middot; ${escapeHtml(m.videoTitle)}
+                      </div>
+                      <div style="font-size:0.88rem;font-weight:600;">${escapeHtml(m.title)}</div>
+                    </div>
+                    <button type="button" class="text-link-btn mono" style="flex-shrink:0;" data-jump-study="${escapeHtml(m.videoId)}" data-time="${m.timeSec}">
+                      Play @ ${formatDuration(m.timeSec)}
+                    </button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
         </section>
       ` : `
         <!-- Welcome Hero Section -->
@@ -269,6 +303,12 @@ export function renderHomeView(container, navigate) {
     tab.addEventListener('click', () => {
       store.setActiveCategory(tab.dataset.category);
       renderHomeView(container, navigate);
+    });
+  });
+
+  container.querySelectorAll('[data-jump-study]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      navigate(`watch/${btn.dataset.jumpStudy}`, { t: btn.dataset.time });
     });
   });
 
